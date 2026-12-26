@@ -326,6 +326,16 @@ const FOUND_BY_REVIEWS: Case[] = [
     outcome: "in doubt",
   },
   {
+    shape: "an untried job behind one that was tried again after the untried one was made",
+    runs: [
+      old([failed("sculpt", CURRENT, { ended_at: "2026-01-04" }), step("rig", { needs: ["sculpt"] })]),
+      run("newer", [model("newer", "rig", CURRENT)]),
+      run("newest", [model("newest", "sculpt", CURRENT, { ended_at: "2026-01-05" })]),
+    ],
+    known: { queuedAt: () => "2026-01-01" },
+    outcome: "made again",
+  },
+  {
     shape: "only a model that was sent back",
     runs: [old([failed("sculpt", CURRENT)]), later(CURRENT, { refused: true } as object)],
     outcome: "offered",

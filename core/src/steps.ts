@@ -337,6 +337,19 @@ function inputsOf(plan: StagePlan, plans: StagePlan[]): StepFile[] {
 
 const ENDED_BEFORE_ITS_JOBS = new Set(["refused", "start-timeout"]);
 
+const MADE_A_RESULT = new Set(["thurcast.stage.produced", "thurcast.stage.checked"]);
+
+function lastTries(events: RecordedEvent[]): Map<string, { at: string; madeNothing: boolean }> {
+  return new Map(
+    events
+      .filter(({ type }) => type.startsWith("thurcast.stage."))
+      .map(({ type, data, at }) => [
+        JSON.stringify([data.batch, data.asset, data.stage]),
+        { at, madeNothing: !MADE_A_RESULT.has(type) },
+      ]),
+  );
+}
+
 function stepsRefusedAMachine(events: RecordedEvent[]): Set<string> {
   return new Set(
     events.flatMap(({ type, data }) => {
@@ -741,6 +754,7 @@ function readSteps(
   const waits = readWaits(store).filter((wait) => !over.has(wait.batch));
   const gateOf = gatesOf(entries.map(({ batch }) => ({ batch, plans: [] })));
   const released = releasedBatches(events);
+  const tries = lastTries(events);
   const refusedAMachine = stepsRefusedAMachine(events);
   const queuedAt = new Map(entries.map(({ batch, added_at }) => [batch.name, added_at]));
   const plansOfEach = Map.groupBy([...allPlans.values()].flat(), ({ batch, asset }) =>
@@ -761,6 +775,7 @@ function readSteps(
     wouldStart: (batch, asset, stage) => starts.get(JSON.stringify([batch, asset]))?.has(stage) ?? false,
     wasRefusedAMachine: (batch, stage) => refusedAMachine.has(JSON.stringify([batch, stage])),
     queuedAt: (batch) => queuedAt.get(batch),
+    lastTryOf: (...step) => tries.get(JSON.stringify(step)),
   });
   const made_again = Object.fromEntries(found.successors);
   const planAt = new Map(

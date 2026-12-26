@@ -674,6 +674,54 @@ describe("each later result and each missing job is judged by itself", () => {
     assert.equal(creations(await provider.state()).length, 0);
   });
 
+  const IN_ONE_ROUND = { round: "r1" };
+  const failsAlways = (step: string, seed: number) =>
+    stage(step, { params: { files: ["a.glb"], fail: "no luck", seed } });
+  const inOneRound = (world: World, name: string, stages: Stages) => {
+    queue(world, name, ["lantern"], stages, IN_ONE_ROUND);
+    return run(world, name);
+  };
+
+  test("a failed job counts as tried after a later batch wrote over its record in the same round", () => {
+    const world = makeWorld();
+    inOneRound(world, "old", [failsAlways("sculpt", 1)]);
+    inOneRound(world, "newer", [made("sculpt")]);
+    refusesOld(world, /all it has left to run was made by newer/);
+  });
+
+  test("a job that its batch tried again since is left, also when its record was written over", () => {
+    const world = makeWorld();
+    inOneRound(world, "old", [failsAlways("sculpt", 1), failsAlways("hull", 1)]);
+    inOneRound(world, "newer", [made("sculpt")]);
+    cli(world, "run", "--batch", "old", "--again");
+    inOneRound(world, "third", [failsAlways("sculpt", 3)]);
+    inOneRound(world, "fourth", [made("hull")]);
+    assert.equal(stepsReport(world.store).made_again.old, undefined);
+  });
+
+  test("a new batch that repeats a failed job names, for each asset, the batch that made it", () => {
+    const world = makeWorld();
+    const both = ["anvil", "lantern"];
+    const failed = stage("sculpt", { params: { files: ["a.glb"], fail: "no luck" } });
+    make(world, "first", both, [failed]);
+    make(world, "makes-anvil", ["anvil"], [made("sculpt")]);
+    const params = (more: object) => ({ sculpt: { files: ["d.glb"], ...more } });
+    make(
+      world,
+      "makes-lantern",
+      [
+        { id: "anvil", kind: "prop", params: params({ fail: "no luck" }) },
+        { id: "lantern", kind: "prop", params: params({}) },
+      ],
+      [stage("sculpt")],
+    );
+    queue(world, "old", both, [failed]);
+    refusesOld(world, /may have made/);
+    const said = (stepsReport(world.store).maybe_made?.old ?? []).join();
+    assert.match(said, /sculpt of makes-anvil made a model of anvil/);
+    assert.match(said, /sculpt of makes-lantern made a model of lantern/);
+  });
+
   test("a batch that waited since before a later batch ran sees its result, whichever was queued first", () => {
     const world = makeWorld();
     queue(world, "newer", ["lantern"], [made("sculpt")]);
