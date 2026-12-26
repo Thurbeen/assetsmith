@@ -45,6 +45,9 @@ const USAGE = `usage: node core/src/cli.ts <command> [--store PATH] [--json]
   run --batch NAME   run every job of that batch that can start; a job whose key already
                      has a produced record is skipped. A batch that rents starts only so
   run --all          run every ready batch that rents nothing, and name the ones left out
+  run --batch NAME --again
+                     start a batch although later batches made all it has left: without
+                     --again it is refused, and run --all leaves it out
   run --wait-for-gpu wait and ask again while the provider has no machine of the GPU type
   run --dry-run      print what a run would rent, on which GPU type and at what projected
                      cost from the rentals.prices table; creates nothing and runs no job
@@ -131,6 +134,7 @@ function options() {
         bulk: { type: "string" },
         batch: { type: "string" },
         all: { type: "boolean", default: false },
+        again: { type: "boolean", default: false },
         seed: { type: "string" },
         try: { type: "string" },
         every: { type: "string" },
@@ -249,6 +253,9 @@ const RUN_COMMANDS = {
 if (values.all && (command !== "run" || values.batch))
   refuse("--all is for run without --batch: it starts every batch that rents nothing");
 
+if (values.again && (command !== "run" || !values.batch))
+  refuse("--again is for run --batch NAME: it makes the work of that one batch once more");
+
 const batchAsked = (nameOrTitle: string) => batchNamed(readQueue(store as string), nameOrTitle);
 
 const asItWasShown = (asset: string, round: string, stage: string) =>
@@ -326,6 +333,8 @@ async function main(): Promise<number> {
     const { report, lines } = dryRun(
       store as string,
       values.batch ? batchAsked(values.batch) : values.all ? ALL_LOCAL : undefined,
+      [],
+      { again: values.again },
     );
     print(report, () => lines);
     return 0;
@@ -360,6 +369,7 @@ async function main(): Promise<number> {
       (message) => console.error(`thurcast: ${message}`),
       {
         waitForGpu: values["wait-for-gpu"],
+        again: values.again,
         startedBy: agentNamed(agentTask),
       },
     );

@@ -179,7 +179,7 @@ const TAKEN_BY: Record<string, string[]> = {
   input: ["step run"],
   placement: ["step run"],
   sheet: ["asset compare"],
-  again: ["asset stills"],
+  again: ["asset stills", "batch run"],
   newest: ["asset current"],
 };
 
@@ -402,17 +402,20 @@ export const COMMANDS: Record<string, Command> = {
   },
   "batch run": {
     usage: "batch run [BATCH]",
-    help: "run every job of BATCH that can start; without BATCH it starts nothing, lists the ready batches with what they would cost and exits 4; --all runs every ready batch that rents nothing and names the ones it leaves out: a batch that rents starts only by its name, when the store's settings allow it; with --wait-for-gpu the run waits for a GPU type the provider has none of; --dry-run says what would start, what it would rent and cost against each limit, and what would refuse it, and does none of it",
+    help: "run every job of BATCH that can start; without BATCH it starts nothing, lists the ready batches with what they would cost and exits 4; --all runs every ready batch that rents nothing and names the ones it leaves out: a batch that rents starts only by its name, when the store's settings allow it; a batch whose work later batches made is refused by its name and left out by --all, and BATCH --again makes it once more; with --wait-for-gpu the run waits for a GPU type the provider has none of; --dry-run says what would start, what it would rent and cost against each limit, and what would refuse it, and does none of it",
     run: async (call): Promise<DryRunReport | Listing | RunAnswer> => {
       const [batch] = call.args;
       const { all } = call.values;
       if (batch !== undefined && all) throw new Usage("batch run takes a BATCH or --all, not both");
+      const again = call.values.again ?? false;
+      if (again && batch === undefined) throw new Usage("--again needs the name of the BATCH it makes once more");
       const which = batch ?? (all ? ALL_LOCAL : undefined);
-      if (call.values["dry-run"]) return dryRunOf(call.scope(), which);
+      if (call.values["dry-run"]) return dryRunOf(call.scope(), which, [], { again });
       const commands = runCommandsIn(call.scope(), true);
       if (which === undefined) return listInsteadOfStarting(store(call), commands);
       const report = await runLocally(store(call), which, (message) => console.error(`${NAME}: ${message}`), {
         waitForGpu: call.values["wait-for-gpu"] ?? false,
+        again,
         startedBy: starterOf(call),
       });
       const answer = { started: true as const, ...withFixes(call.scope(), report) };

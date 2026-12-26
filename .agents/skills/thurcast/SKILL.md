@@ -25,7 +25,7 @@ Thurcast turns ideas into concept images and concept images into game-ready 3D m
 5. One GPU stage runs at a time on this machine. Never start a second run while `status` shows one running.
 6. When the person says what is wrong with an asset, regenerate it ([references/regenerate.md](references/regenerate.md)). Do not write a new batch or stage for it.
 7. Nothing is defined first, and no stage is ever written for one use. Run a step through thurcast, with `thurcast batch add FILE --title TEXT` or `thurcast step run`, and it is recorded; `thurcast asset steps ASSET --text` says what ran.
-8. Always name the batch you start: `thurcast batch run BATCH`. Without a name it starts nothing and lists the ready batches with their cost (exit 4, `"started": false`). `thurcast batch run --all` starts every ready batch that rents nothing: only when the person asked for all of them. A batch that rents starts only by its name, one at a time, after the person agreed to its cost.
+8. Always name the batch you start: `thurcast batch run BATCH`. Without a name it starts nothing and lists the ready batches with their cost (exit 4, `"started": false`). `thurcast batch run --all` starts every ready batch that rents nothing: only when the person asked for all of them. A batch that rents starts only by its name, one at a time, after the person agreed to its cost. A batch whose work later batches made, or may have made, is left out or refused, with their names: tell the person, and add `--again` (`thurcast batch run BATCH --again`) only when they said that they want the same work made, and paid, once more.
 9. When a command is refused, read its error: it names what is missing. Fix that, do not retry blindly.
 
 ## Where to read next

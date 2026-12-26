@@ -1,5 +1,6 @@
 import type { StageState, Stop } from "../documents.ts";
 import type { Publisher } from "./events.ts";
+import { recordRelease } from "./hold.ts";
 import { recordEvent } from "./journal.ts";
 import { isHeld, runnerLockName, tryLock } from "./lock.ts";
 import { applyReviews, loadManifests, planBatch, readReviews, type StagePlan, type Todo } from "./plan.ts";
@@ -106,6 +107,7 @@ function letStart(store: string, entry: QueueEntry) {
   entry.state = "waiting";
   delete entry.stop;
   writeEntry(store, entry);
+  recordRelease(store, entry.batch.name);
 }
 
 export async function resumeBatch(store: string, name: string): Promise<StoppedJob[]> {

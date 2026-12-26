@@ -256,6 +256,7 @@ export type StagePlan = { batch: Batch; asset: string; stage: string } & (
       blockedByFailure?: true;
       redo?: Todo["redo"];
       behindGatesOf?: { round: string; stage: string }[];
+      noRunAloneStartsIt?: true;
     }
 );
 
@@ -393,6 +394,7 @@ function planAsset(
     const inputs: JobInput[] = [];
     let blockedBy: string | undefined;
     let blockedByFailure = false;
+    let isBehindAGate = false;
     const behindGatesOf: { round: string; stage: string }[] = [];
     for (const need of definition.needs) {
       const upstream = plans.get(need);
@@ -407,6 +409,7 @@ function planAsset(
       else if (upstream?.kind !== "done") blockedBy ??= `${need} is not produced yet`;
       else if (!goesOn && RANK[upstream.record.state] < RANK[GATE_NEEDS[gate]]) {
         blockedBy ??= behindTheGateOf(need, upstream.record, gate);
+        isBehindAGate = true;
         if (gate === "owner") behindGatesOf.push({ round: upstream.round, stage: need });
       } else {
         const produced = Object.entries(upstream.record.outputs).map(([path, sha256]) => ({
@@ -430,13 +433,19 @@ function planAsset(
     }
     const pins = Object.entries(own(spec.inputs ?? {}, definition.stage) ?? {});
     for (const [name, pinned] of pins) inputs.push({ name, file: pinned.file, sha256: pinned.sha256 });
-    blockedBy ??= unpinnedTryOf(definition, spec.id, pins, plans.get(WINNER_STAGE));
+    const unpinnedTry = unpinnedTryOf(definition, spec.id, pins, plans.get(WINNER_STAGE));
+    blockedBy ??= unpinnedTry;
     const params = { ...definition.params, ...own(spec.params, definition.stage) };
     const adapter = typeof params.adapter === "string" ? keptAdapter(store, params.adapter) : null;
     if (adapter) inputs.push({ name: adapterInputName(adapter.loop), file: adapter.file, sha256: adapter.sha256 });
     if (blockedBy) {
       placed ??= placedSteps(manifest);
       const refused = redoneStep(placed, definition.stage, decisions);
+      const noRunAloneStartsIt =
+        blockedByFailure ||
+        isBehindAGate ||
+        unpinnedTry !== undefined ||
+        stalePinOf(store, spec.id, pins, hashOf) !== undefined;
       plans.set(definition.stage, {
         ...at,
         kind: "waiting",
@@ -444,6 +453,7 @@ function planAsset(
         ...(refused ? { redo: { of: refused.redone.round, comment: refused.comment } } : {}),
         ...(blockedByFailure ? { blockedByFailure } : {}),
         ...(behindGatesOf.length ? { behindGatesOf } : {}),
+        ...(noRunAloneStartsIt ? { noRunAloneStartsIt } : {}),
       });
       continue;
     }

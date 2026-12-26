@@ -7,7 +7,7 @@
 | `running` | a stage runs now, on this machine or a rented one, since when and what it cost so far | wait; do not start another run |
 | `waiting for you` | a decision of the person, with the command that records it, or `on the page: no command yet` | show the pictures, ask, then run that command; without a command, tell the person where it waits |
 | `waiting for a machine` | the provider has no machine of that type free; the run asks again by itself and nothing is charged | wait, or tell the person |
-| `failed` | a stage ended with an error, or its check did not pass; the reason is on the next line | read it; fix the cause when it names one; then run the `next:` command |
+| `failed` | a stage ended with an error, or its check did not pass; the reason is on the next line | read it; fix the cause when it names one; then run the `next:` command. `nothing to run again` names the later batches that made the work: leave it. `not offered` names a later model that may be the missing one: ask the person |
 | `ready to start` | a batch has jobs that can start | the `next:` command; while another run works, wait for that run first. `stopped, not finished` on the line: its runner ended or its machine was deleted while a stage ran |
 | `on hold` | a batch waits on something, named on the line: it was queued with `--hold`, or a person set a hold after a stage | fix what the line names; `thurcast batch resume BATCH` only when asked, since later stages may rent |
 | `stopped` | the batch was stopped, by a person or by a new pick; the reason is on the line | `thurcast batch resume BATCH` only when asked |
@@ -24,7 +24,7 @@ Each batch line also counts its stages, as in `27 of 28 stages done, 1 failed`, 
 
 ## Try again
 
-- A failed stage or a batch the provider refused: `thurcast batch run BATCH` tries it again. Nothing already produced is redone: a job whose result exists is skipped.
+- A failed stage or a batch the provider refused: `thurcast batch run BATCH` tries it again. Nothing already produced is redone: a job whose result exists is skipped, and a batch whose work later batches made is refused with their names. Do not add `--again` by yourself ([rent.md](rent.md)).
 - A batch the provider refused: `status` keeps the reason on its `refused` line. Report it in the person's words (no balance, no machine free, a key without permission), and try again only after the cause is gone.
 - An asset that ran well and looks wrong: a new version of it, with [regenerate.md](regenerate.md).
 - A stage that failed for its params: `thurcast batch rerun-params ASSET STAGE`, then `thurcast batch rerun ASSET STAGE --set key=value` ([stages.md](stages.md)).

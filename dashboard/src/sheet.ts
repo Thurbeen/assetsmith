@@ -3,6 +3,7 @@ import { readdirSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { cacheRoot, NAME } from "../../core/src/compat.ts";
 import { keptSteps } from "../../core/src/current-version.ts";
+import { madeAgainIn, saidOf } from "../../core/src/made-again.ts";
 import { DESIGN_OUTPUT, PREVIEW_STAGE } from "../../core/src/designs.ts";
 import { drawSheet, MOST_COLUMNS, type SheetGroup, sheetSize } from "../../core/src/image/sheet.ts";
 import { writeFileAtomic } from "../../core/src/runner/files.ts";
@@ -49,13 +50,16 @@ function assetNamed(assets: AssetSteps[], id: string): AssetSteps {
   return found;
 }
 
-function nextCommand(asset: AssetSteps, isWanted: (stage: string) => boolean): string {
+function nextCommand(config: Config, asset: AssetSteps, isWanted: (stage: string) => boolean): string {
+  const madeAgain = madeAgainIn(reportOf(config));
   for (const { batch, state, steps } of asset.runs) {
     const open = steps.find((step) => step.kind === "stage" && isWanted(step.stage) && step.state !== "done");
     if (!open) continue;
+    if (open.state === "running") return `${open.stage} is running, follow it with ${command("batch list")}`;
+    const successor = madeAgain.get(batch);
+    if (successor) return `nothing starts ${batch} by itself: ${saidOf(successor)}`;
     if (state === "stopped") return `its batch is stopped, release it with ${command("batch resume", batch)}`;
     if (open.state === "failed") return `${open.stage} failed, read why with ${command("run list --json")}`;
-    if (open.state === "running") return `${open.stage} is running, follow it with ${command("batch list")}`;
     return `draw it with ${command("batch run", batch)}`;
   }
   return `see its stages with ${command("run list --json")}`;
@@ -95,10 +99,15 @@ function stepsIn(config: Config, cells: (Cell | undefined)[]): StepShown[] {
 
 const isPreview = (stage: string) => stage === PREVIEW_STAGE;
 
-function previewRound(asset: AssetSteps, round: string | undefined, fix: (known: string[]) => string): PreviewRound {
+function previewRound(
+  config: Config,
+  asset: AssetSteps,
+  round: string | undefined,
+  fix: (known: string[]) => string,
+): PreviewRound {
   const rounds = asset.previews ?? [];
   const newest = rounds[0];
-  if (!newest) throw new Refusal(`${asset.id} has no preview picture yet: ${nextCommand(asset, isPreview)}`);
+  if (!newest) throw new Refusal(`${asset.id} has no preview picture yet: ${nextCommand(config, asset, isPreview)}`);
   const found = round === undefined ? newest : rounds.find((each) => each.round === round);
   if (found) return found;
   const known = rounds.map((each) => each.round);
@@ -158,7 +167,7 @@ export function previewSheet(config: Config, named: string[], round: string | un
     );
   }
   const groups = chosen.map((asset) => {
-    const preview = previewRound(asset, round, ([newest = ""]) =>
+    const preview = previewRound(config, asset, round, ([newest = ""]) =>
       command("sheet previews", asset.id, "--round", newest),
     );
     return { title: `${asset.id}  ${preview.round}`, cells: designCells(config, asset.id, preview) };
@@ -186,7 +195,7 @@ export function compareSheet(config: Config, id: string, rounds: [string, string
       const other = known.find((each) => each !== rounds[1 - at]);
       return other ? command("sheet compare", id, ...rounds.with(at, other)) : command("sheet previews", id);
     };
-    return designCells(config, id, previewRound(asset, round, fix)).map((cell) => ({
+    return designCells(config, id, previewRound(config, asset, round, fix)).map((cell) => ({
       ...cell,
       label: `${cell.round}  ${cell.design}`,
     }));
@@ -293,7 +302,7 @@ export async function assetSheet(config: Config, id: string): Promise<Sheet | No
     if (asset.previews)
       throw new Refusal(`${id} has no picture past its previews yet: see ${command("sheet previews", id)}`);
     if (steps.length) return { sheet: null, files: filesOf(config, id, steps), cells, seen: steps, left_out: [] };
-    throw new Refusal(`${id} has no picture yet: ${nextCommand(asset, () => true)}`);
+    throw new Refusal(`${id} has no picture yet: ${nextCommand(config, asset, () => true)}`);
   }
   const isDrawn = (step: StepShown) => cells.some(({ round, stage }) => round === step.round && stage === step.stage);
   const seen = steps.map((step) => (isDrawn(step) ? step : { ...step, not_drawn: filesOf(config, id, [step]) }));

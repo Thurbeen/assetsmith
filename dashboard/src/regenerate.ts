@@ -13,6 +13,7 @@ import { queueOnHold } from "../../core/src/runner/hold.ts";
 import { queueBatch } from "../../core/src/runner/local.ts";
 import { queueableBatch, readQueue, Refusal } from "../../core/src/runner/queue.ts";
 import type { Batch, QueueEntry } from "../../core/src/runner/schema.ts";
+import { NOTHING_MADE_AGAIN } from "../../core/src/made-again.ts";
 import { type Executor, executorOf, queueAsRun } from "../../core/src/runner/stage-settings.ts";
 import { batchTitles, regenerateTitle } from "../../core/src/runner/titles.ts";
 import { audit } from "./access.ts";
@@ -78,7 +79,7 @@ export function planOf(scope: Scope, { assets, comment, ...asked }: Regenerate):
       comment,
       title: regenerateTitle(named, comment),
       assets: plans.map(placed),
-      costs: [...renting].map((name) => dryRunOf(scope, name, entries)),
+      costs: [...renting].map((name) => dryRunOf(scope, name, entries, { madeAgain: NOTHING_MADE_AGAIN })),
     },
   };
 }

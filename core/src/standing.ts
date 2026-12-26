@@ -8,6 +8,7 @@ import { batchesOnHold, HELD_FOR_RELEASE } from "./runner/hold.ts";
 import { isNotContinued } from "./review-asks.ts";
 import type { AssetSteps, Run, Step } from "./steps.ts";
 import { waitsInReview } from "./undecided.ts";
+import type { Successor } from "./replaced-batches.ts";
 import type { NodeState } from "./workflow-graph.ts";
 
 export type Standing =
@@ -41,6 +42,9 @@ export type BatchStanding = {
   approval?: "none asked";
   reason?: string;
   next?: string;
+  redone_by?: string[];
+  maybe_by?: string[];
+  maybe_made?: string[];
 };
 
 export type NextStep =
@@ -302,6 +306,21 @@ function standOf(name: string, run: ReportRun, batch: Placed[], seen: Seen): Sta
   return { standing: "done" };
 }
 
+const STARTED_ALL_THE_SAME: Standing[] = ["running", "waiting for a machine"];
+const NOTHING_LEFT_TO: NextStep[] = ["start", "rerun", "release"];
+
+function withoutAStart(name: string, stand: Stand, { redone_by, replaced_by, maybe_by }: Successor = {}): Stand {
+  if ((!redone_by && !replaced_by && !maybe_by) || STARTED_ALL_THE_SAME.includes(stand.standing)) return stand;
+  const { next, step, later: _later, ...rest } = stand;
+  return {
+    ...rest,
+    ...(next === undefined || next === startOf(name) || next === resumeOf(name) ? {} : { next }),
+    ...(step === undefined || NOTHING_LEFT_TO.includes(step) ? {} : { step }),
+    ...(redone_by ? { redone_by } : {}),
+    ...(maybe_by ? { maybe_by } : {}),
+  };
+}
+
 const STANDING_ORDER: Standing[] = [
   "running",
   "failed",
@@ -346,7 +365,12 @@ const asksNoApproval = (steps: ReportStep[]) => steps.length > 0 && steps.every(
 export const firstToRead = (a: Pick<BatchRow, "standing">, b: Pick<BatchRow, "standing">) =>
   STANDING_ORDER.indexOf(a.standing) - STANDING_ORDER.indexOf(b.standing);
 
-export function everyBatch(report: StandingReport, runnerWorks: boolean, held: Set<string>): BatchRow[] {
+export function everyBatch(
+  report: StandingReport,
+  runnerWorks: boolean,
+  held: Set<string>,
+  successors: ReadonlyMap<string, Successor> = new Map(),
+): BatchRow[] {
   const rows = rowsOf(report);
   const waiting = decisionsIn(rows);
   const waits = report.waits ?? [];
@@ -362,14 +386,23 @@ export function everyBatch(report: StandingReport, runnerWorks: boolean, held: S
         ...(run.title === undefined ? {} : { title: run.title }),
         stages: stageCounts(rows, batch),
         ...(asksNoApproval((runsOf.get(name) ?? []).flatMap((each) => each.steps)) ? { approval: "none asked" } : {}),
-        ...standOf(name, run, batch, { rows, waiting, waits, machines: report.rentals.instances, held, runnerWorks }),
+        ...withoutAStart(
+          name,
+          standOf(name, run, batch, { rows, waiting, waits, machines: report.rentals.instances, held, runnerWorks }),
+          successors.get(name),
+        ),
       };
     })
     .sort(firstToRead);
 }
 
-export const batchStandings = (report: StandingReport, runnerWorks: boolean, held: Set<string>): BatchRow[] =>
-  everyBatch(report, runnerWorks, held).filter(
+export const batchStandings = (
+  report: StandingReport,
+  runnerWorks: boolean,
+  held: Set<string>,
+  successors: ReadonlyMap<string, Successor>,
+): BatchRow[] =>
+  everyBatch(report, runnerWorks, held, successors).filter(
     ({ name, standing, stages }) =>
       standing !== "done" && (standing === "refused" || held.has(name) || stages.total > 0),
   );

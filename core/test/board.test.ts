@@ -111,6 +111,7 @@ describe("the board", () => {
         assets: [
           { id: "rug", kind: "prop", runs: [{ batch: "b", state: "refused", round: "r1", batch_cost: 0, steps: [] }] },
         ],
+        made_again: {},
         rentals: { ...stepsReport(world.store).rentals },
       } satisfies StepsReport;
       const [row] = boardOf(refused).assets;

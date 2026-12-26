@@ -30,6 +30,7 @@ const input = (more: Partial<HomeInput> = {}): HomeInput => ({
   rentalsEnabled: true,
   gates: [],
   positions: [],
+  madeAgain: {},
   ...more,
 });
 
@@ -128,6 +129,27 @@ describe("home", () => {
       },
     ]);
     assert.deepEqual(home(input({ assets, rentalsEnabled: true })).blocked, []);
+  });
+
+  test("a batch whose work a later batch made names it, and no job of it is said to be tried again or to wait", () => {
+    const why = "no clay";
+    const old = run("mugs-1", [
+      step({ state: "failed", error: why }),
+      step({ stage: "views", label: "Views", placement: "rented" }),
+    ]);
+    const { blocked } = home(
+      input({
+        assets: [asset("mug", old)],
+        rentalsEnabled: false,
+        madeAgain: { "mugs-1": { redone_by: ["mugs-2"] } },
+      }),
+    );
+    assert.deepEqual(
+      blocked.map(({ text }) => text),
+      [
+        "Concept images for 1 asset: failed, with nothing to run again: all it has left to run was made by mugs-2 (no clay)",
+      ],
+    );
   });
 
   test("a finished stage that waits on its QA or checks gate is blocked on a gate, never on you", () => {

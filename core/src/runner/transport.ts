@@ -87,6 +87,14 @@ function readResult(dir: string): JobResult | undefined {
   return existsSync(path) ? parseJobResult(readJson(path), path) : undefined;
 }
 
+export function holdsAGoodResult(dir: string): boolean {
+  try {
+    return readResult(dir)?.status === "ok";
+  } catch {
+    return false;
+  }
+}
+
 export function logTail(dir: string): string {
   const path = join(dir, WORKER_LOG_FILE);
   return existsSync(path) ? readFileSync(path, "utf8").trim().slice(-ERROR_TAIL_CHARACTERS) : "";

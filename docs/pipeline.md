@@ -49,15 +49,45 @@ A step counts each asset once, at the latest batch that has the step, so a job d
 
 The line of a batch covers its own jobs, also those that a later batch has too, and says how many those are: `1 taken over by a later batch`. So a batch can show a failure there, or be ready to start, when `thurcast status`, which reads the latest job, no longer lists it. A refused batch has no steps, so it is a path of its own with no word on approval.
 
-`shown` of a step names its first three assets, the ones that need attention first, `percent` is how far its running jobs are, `blocked` gives the reasons of its blocked jobs, and `silent_since` is when a rented machine last answered, once that is too long ago. `where` is the place its jobs ran, from the record of each run (the place asked for, when an old record has none), and the place asked for while none ran; `ran` says whether any did. `failure` of a batch names its first failed job, the error and how many others failed. `replaced_by` names the batch that took its place, when its stop reason does (`replaced by rugs-2: ...`) and that batch exists. `redone_by` names the batches that made what it has left. It is there only when every asset with unfinished work, whether its job failed, is queued or was tried again elsewhere, has one later batch that:
-
-- was not stopped, and finished all its steps for that asset after the last try here, with nothing failed or refused (waiting for review is fine);
-- has all its files in the store, and shares none of them with another batch;
-- made the same steps, or, when only steps that make 3D models are missing, at least as many 3D models.
-
-A step makes 3D models when every result of that name in the project has one. The rule does not recognise a picture made under another step name, work split over several later batches for one asset, a model that another batch uses too, or a batch in which a job waits to be made again (after a send-back, a stop or a Regenerate). Such a batch, one whose job failed before it started, and any the store tells too little about, is offered for a rerun with the words about its cost. A later 3D model made for another purpose, or passed over for an older version, does count, so the page names the batches it took.
+`shown` of a step names its first three assets, the ones that need attention first, `percent` is how far its running jobs are, `blocked` gives the reasons of its blocked jobs, and `silent_since` is when a rented machine last answered, once that is too long ago. `where` is the place its jobs ran, from the record of each run (the place asked for, when an old record has none), and the place asked for while none ran; `ran` says whether any did. `failure` of a batch names its first failed job, the error and how many others failed. `replaced_by` names the batch that took its place, when its stop reason does (`replaced by rugs-2: ...`) and that batch exists. `redone_by` names the batches that [made what it has left](#work-that-later-batches-made).
 
 `answers` sums it up: what runs and where, how many assets wait for the person (the Review queue's number), what failed, how many assets are blocked, how many finished (done at every last step they have, one per branch of the path), the first batch that waits, and the spend against the ceiling. The dashboard's answer also has a picture of each asset it names.
+
+### Work that later batches made
+
+A batch that failed, was stopped or released, was cut short or was refused a machine can have jobs left that later work of the same asset covers. Each job is judged alone, against all later results of the asset. There are three outcomes:
+
+| Outcome | When | What happens |
+| --- | --- | --- |
+| Made again | the store shows that a later result is the missing one | no button and no command; its name is refused; `--again` starts it |
+| In doubt | the asset has a later model, and the store cannot tell whether it is the missing one | the same, and the page says which model that is and what differs |
+| Still to make | no later model, or the later ones are known to be of other pictures while the job takes the current one, or a person asked for a redo | offered, with the later model named, what differs and the cost |
+
+The jobs that count are those that a run would start or reach after them, as the runner plans it, and each redo that a person asked for. So a check that did not pass, a step that waits for an approval of a result that is already there, one whose given file changed, one that lacks the pinned shape try of its winner, one behind the step where the batch stops, and the steps behind these do not count. A step behind a job that the run makes first does count, also when a person must approve that job in between. A batch is offered when at least one of these jobs is still to make; it then runs whole. It is made again when all of them are, and in doubt otherwise. A queued batch that no run has tried is offered as it is, unless it repeats a job that failed in another batch and the first rule (below) holds it back: then `--again` starts it.
+
+**Each result and each job is judged by itself.** A result that several batches show is one result, named after the batch that made it. It is later than a job when it was made after the job was last tried, after the batch of the job was queued and after the inputs of the job were made. What happened to other jobs does not matter. The tries of a batch are read from its own entries in the journal of the runner: batches with exactly the same job share one record, and a later batch in the same round writes over it. So a try by another batch is no try of this one. When a runner was killed after such a job had finished, its result waits in the job folder and the next run takes it: nothing is made again, so that job does not hold its batch back.
+
+**A later result fits a missing job** when it was not refused, a batch that shows it was not stopped and finished all its steps for that asset with their files in the store, and it is one of these:
+
+- a step of the same name;
+- a 3D model under another step name, made by the same tool with the same settings and the same input files in the same roles. The seed and the comments of a redo may differ. A job that still waits for a failed one has no input files yet: it counts when the later batch made the same chain of steps;
+- a model [added by hand](dashboard.md#2d-and-3d) with the very picture that the missing job takes (the same file content).
+
+A later model **may be** a job when it does not fit, but nothing tells it apart: any later model, except that a job which takes only the current picture is told apart from models that come from other versions.
+
+**The rule**, which does not depend on the order of the batches: look at all the ways to give later results to the jobs they fit, each to one job at most, that serve as many jobs as possible.
+
+- A job is **made again** when it is served in every one of these ways.
+- It is **in doubt** when it is served in some of them only, or when one of them leaves over a model that may be it.
+- Otherwise it is **still to make**.
+
+So a model that surely belongs to one job puts no other job in doubt, unless the first rule (below) holds the batch back. One model that may be either of two jobs puts both in doubt, although one of them is surely not made: `--again` starts the batch when the rest is still wanted. `core/test/pairing-rule.test.ts` compares the code with a reference that tries every way, in every order of the batches.
+
+**The current picture** of an asset is the picture of the version that the person [keeps](#the-current-version) and, without one, the approved picture of the newest version that has one. A new model of an older picture can make such a version. A job that takes an older picture was overtaken, so it is in doubt once a later model exists. Keep that older version again, and the job is on offer again. Only a picture of another version proves a difference. An earlier picture of the same version, a picture that belongs to no version of the asset and a record without a picture all leave the job in doubt. A result whose file is not found, for example on a disk that is not connected, also leaves the job in doubt: it is not paid again by itself.
+
+What was made on a rented machine counts also while rentals are off. `core/src/finished-elsewhere.ts` finds the batches whose steps a later batch finished, by the names of the steps. `core/src/replaced-batches.ts` asks it first and can only add to it: what it holds back is still to make in two cases only, a redo that a person asked for since, and a job that takes the current picture itself and no older one, while every file behind each later model is traced to another version. For this exception every later model counts: also one that surely belongs to another job, that the store cannot date, or that was refused and still has its files. One that was sent back and waits for its redo has none, so it does not count. A model that the batch shows as its own result does not, also when a later batch made it from the same job. The answer is the same for the lists, `thurcast status`, the dry run, the page and the start of a run, and a run [refuses](runner.md#which-batches-a-run-starts) a batch that is made again or in doubt unless it is asked for with `--again`. In the JSON answers, `made_again` holds the batches (`redone_by`, `maybe_by` when in doubt, or `replaced_by`) and `maybe_made` the sentences about what differs.
+
+A redo that a person asked for (a send-back, a Regenerate, or a job that was cut short and released) is work that is left, so such a batch is never called made again. A step of the same name does count whatever its settings are, and so does a model that was passed over for an older version: `--again` starts the batch all the same. A failed job is offered whatever came later when the store does not say when it failed.
 
 ## Steps
 

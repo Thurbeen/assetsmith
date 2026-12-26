@@ -72,9 +72,10 @@ describe("what the Pipeline page says is true of the store", {
     blender = standInBlender();
     at = await storeOfModels(blender);
     const plate = { id: "plate", kind: "prop", params: { throw: { files: ["a.glb"] } } };
-    const bowl = { id: "bowl", kind: "prop", params: { throw: { fail: "the wheel stopped" } } };
+    const failsInTheFirstRound = { files: ["a.glb"], fail_in_round: "r1" };
+    const bowl = { id: "bowl", kind: "prop", params: { throw: failsInTheFirstRound } };
     add(at, "bowls-1", [bowl, plate], [stage("throw")]);
-    add(at, "bowls-2", ["bowl"], [stage("cast", { params: { files: ["a.glb"] } })], "r2");
+    add(at, "bowls-2", ["bowl"], [stage("cast", { params: failsInTheFirstRound })], "r2");
     add(at, "pots-1", ["pot"], [stage("turn", { params: { fail: "the clay was dry" } })]);
     for (const name of ["bowls-1", "bowls-2", "pots-1"]) thurcast(at, "batch", "run", name);
     answer(at, "batch", "stop", "pots-1", "--reason", "replaced by bowls-2");
@@ -208,6 +209,13 @@ describe("what the Pipeline page says is true of the store", {
       await nextOnActivity("demo", "bowl|bowls-1"),
       /newer result, in batch bowls-2: there is nothing to run again/,
     );
+  });
+
+  test("the row of a batch whose work a later batch made has no button that starts it", async () => {
+    const row = `document.querySelector('[data-batch-row="bowls-1"]')`;
+    await browser.open(`${dashboard.base}/p/demo/activity`, row);
+    assert.match(await browser.evaluate<string>(textOf(row)), /in batch bowls-2: there is nothing to run again/);
+    assert.equal(await browser.evaluate<number>(`${row}.querySelectorAll('button').length`), 0);
   });
 
   test("the count of the blocked says that it counts assets", async () => {

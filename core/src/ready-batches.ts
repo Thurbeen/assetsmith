@@ -5,6 +5,14 @@ import { dryRun } from "./rental/dry-run.ts";
 import { rentedGroupOf } from "./rental/provisioner.ts";
 import type { RentalSpec } from "./rental/schema.ts";
 import { ContractError } from "./contract.ts";
+import {
+  allLeftOut,
+  type LeftOut,
+  leftOutLine,
+  type MadeAgain,
+  NOTHING_MADE_AGAIN,
+  workMadeAgain,
+} from "./made-again.ts";
 import { applyReviews, entryProblems, loadManifests, planBatch, readReviews, type StagePlan } from "./runner/plan.ts";
 import { assertRunnerStore, Refusal, stagesHeldAfter } from "./runner/queue.ts";
 import type { Batch, QueueEntry } from "./runner/schema.ts";
@@ -28,6 +36,7 @@ export type ReadyBatch = {
 export type Listing = {
   started: false;
   ready: ReadyBatch[];
+  made_again: LeftOut[];
   projected_cost: number;
   next: { one: string; all_local: string };
 };
@@ -83,7 +92,9 @@ function costOf(
 ): Pick<ReadyBatch, "projected_cost" | "problem"> {
   if (!rentsAMachine(batch)) return { projected_cost: 0, problem: null };
   try {
-    const { rentals, projected_cost, would_refuse } = dryRun(store, batch.name).report;
+    const { rentals, projected_cost, would_refuse } = dryRun(store, batch.name, [], {
+      madeAgain: NOTHING_MADE_AGAIN,
+    }).report;
     const overTheCap = () => rentals.flatMap((rental) => machineRefusal(store, rental, rental.projected_cost) ?? [])[0];
     const problem = would_refuse ?? (heldToTheAgentCap ? overTheCap() : undefined);
     return { projected_cost, problem: problem ?? null };
@@ -111,12 +122,17 @@ function readyOrRefused(
   return { ...row, jobs: plans.filter(canStart).length, where, ...costOf(store, batch, heldToTheAgentCap) };
 }
 
-export function readyBatches(store: string, { named, heldToTheAgentCap }: RunCommands): ReadyBatch[] {
+export function readyBatches(
+  store: string,
+  { named, heldToTheAgentCap }: RunCommands,
+  madeAgain: MadeAgain = workMadeAgain(store),
+): ReadyBatch[] {
   assertRunnerStore(store);
   const queue = queueAsRun(store);
   const titles = batchTitles(queue);
   return queue.flatMap((entry) => {
-    const ready = entry.state === "stopped" ? undefined : readyOrRefused(store, entry, queue, heldToTheAgentCap);
+    const isLeftOut = entry.state === "stopped" || madeAgain.has(entry.batch.name);
+    const ready = isLeftOut ? undefined : readyOrRefused(store, entry, queue, heldToTheAgentCap);
     if (!ready) return [];
     return [{ ...ready, title: titles.get(ready.batch) ?? ready.batch, command: named(ready.batch) }];
   });
@@ -126,10 +142,12 @@ export const leftOutOfAllLocal = (store: string, commands: RunCommands): ReadyBa
   readyBatches(store, commands).filter(({ rents }) => rents);
 
 export function listInsteadOfStarting(store: string, commands: RunCommands): Listing {
-  const ready = readyBatches(store, commands);
+  const madeAgain = workMadeAgain(store);
+  const ready = readyBatches(store, commands, madeAgain);
   return {
     started: false,
     ready,
+    made_again: allLeftOut(madeAgain, queueAsRun(store)),
     projected_cost: ready.reduce((sum, { projected_cost }) => sum + (projected_cost ?? 0), 0),
     next: { one: commands.named("BATCH"), all_local: commands.allLocal },
   };
@@ -157,8 +175,9 @@ function totalLine(ready: ReadyBatch[], projected: number): string {
   return `${ready.length} ready, ${renting} of them on rented machines: about ${usd(projected)} in all${unknown ? `, without ${unknown} whose cost is not known` : ""}`;
 }
 
-export const listingLines = ({ ready, projected_cost, next }: Listing): string[] => [
+export const listingLines = ({ ready, made_again, projected_cost, next }: Listing): string[] => [
   ...ready.map((row) => `${isRefused(row) ? "refused " : "ready   "} ${readyText(row)}`),
+  ...made_again.map(leftOutLine),
   totalLine(
     ready.filter((row) => !isRefused(row)),
     projected_cost,

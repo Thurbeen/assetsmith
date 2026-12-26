@@ -80,6 +80,7 @@ import {
 } from "./transport.ts";
 import { fileIn, jobsFolder, newFileIn } from "../bulk.ts";
 import { isAskedFor, type WhichBatches } from "./which-batches.ts";
+import { allLeftOut, type LeftOut, leftOutOf, refuseIfMadeAgain, workMadeBeforeThisRun } from "../made-again.ts";
 
 export type RunOptions = {
   store: string;
@@ -88,6 +89,7 @@ export type RunOptions = {
   gpuLock: string;
   commit: string;
   only?: WhichBatches;
+  again?: boolean;
   warn?: (message: string) => void;
   env?: NodeJS.ProcessEnv;
   onRentals?: (rentals: Rentals) => void;
@@ -102,6 +104,7 @@ export type RunReport = {
   failed: { batch: string; asset: string; stage: string; error: string }[];
   waiting: { batch: string; asset: string; stage: string; reason: string }[];
   refused: { batch: string; reason: string }[];
+  made_again: LeftOut[];
   rentals: RentalOutcome[];
   batches: { name: string; state: BatchState }[];
 };
@@ -349,6 +352,7 @@ async function runAsTheOnlyRunner(options: RunOptions, holder: string): Promise<
     failed: [],
     waiting: [],
     refused: [],
+    made_again: [],
     rentals: [],
     batches: [],
   };
@@ -375,9 +379,13 @@ async function runAsTheOnlyRunner(options: RunOptions, holder: string): Promise<
     queue.some((entry) => entry.batch.stages.some((stage) => stage.placement === "rented"))
   )
     await rentals.sweep(true, { mustAsk: false }, noBatchRuns);
-  const { only } = options;
-  const entries = queue.filter(({ batch }) => only === undefined || isAskedFor(batch, only));
-  if (typeof only === "string" && entries.length === 0) throw new Refusal(`no batch named ${only} is in the queue`);
+  const { only, again = false } = options;
+  const asked = queue.filter(({ batch }) => only === undefined || isAskedFor(batch, only));
+  if (typeof only === "string" && asked.length === 0) throw new Refusal(`no batch named ${only} is in the queue`);
+  if (typeof only === "string" && !again) refuseIfMadeAgain(workMadeBeforeThisRun(store), only);
+  if (typeof only !== "string") report.made_again = allLeftOut(workMadeBeforeThisRun(store), queue);
+  const isLeftOut = ({ batch }: QueueEntry) => report.made_again.some((left) => left.batch === batch.name);
+  const entries = asked.filter((entry) => !isLeftOut(entry));
   const failed = new Map<string, string>();
   const ranKeys = new Set<string>();
   const held = new Map<string, string>();
@@ -961,6 +969,15 @@ async function runAsTheOnlyRunner(options: RunOptions, holder: string): Promise<
       const entry = runnable.find((candidate) => candidate.batch === job.batch);
       if (!entry) throw new Error(`the planned job ${job.asset}/${job.stage} names no runnable batch`);
       const counts = countsOf(entry.batch.name);
+      const madeInThisRun =
+        typeof only !== "string" && !counts.touched && ranKeys.size > 0
+          ? leftOutOf(workMadeBeforeThisRun(store), entry.batch.name)
+          : undefined;
+      if (madeInThisRun) {
+        report.made_again.push(madeInThisRun);
+        runnable.splice(runnable.indexOf(entry), 1);
+        continue;
+      }
       if (!counts.touched) {
         const before = entry.state;
         counts.touched = true;
@@ -1046,7 +1063,8 @@ async function runAsTheOnlyRunner(options: RunOptions, holder: string): Promise<
           stage: plan.stage,
           reason: `stopped: ${entry.stop?.reason ?? "by a person"}`,
         });
-  for (const entry of entries) report.batches.push({ name: entry.batch.name, state: entry.state });
+  for (const entry of entries.filter((each) => !isLeftOut(each)))
+    report.batches.push({ name: entry.batch.name, state: entry.state });
   const plansLeft = runnable.flatMap(activePlansOf);
   report.rentals = rentals.outcomes(plansLeft, rentedGroups);
   const leftWorkToRepeat = ({ batch, worker }: RentalOutcome) =>

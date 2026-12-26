@@ -7,12 +7,14 @@ type FakeJob = {
   job_key: string;
   asset: string;
   stage: string;
+  round: string;
   inputs: Record<string, { path: string; sha256: string }>;
   params: {
     sleep_ms?: number;
     hold_until_file?: string;
     fail?: string;
     fail_redo?: string;
+    fail_in_round?: string;
     crash?: boolean;
     files?: string[];
     draws_from?: string[];
@@ -53,7 +55,10 @@ await sleep(job.params.sleep_ms ?? 0);
 while (job.params.hold_until_file && !existsSync(job.params.hold_until_file)) await sleep(20);
 if (job.params.crash) process.exit(3);
 
-const failure = job.params.fail ?? (job.params.redo_comments?.length ? job.params.fail_redo : undefined);
+const failure =
+  job.params.fail ??
+  (job.params.redo_comments?.length ? job.params.fail_redo : undefined) ??
+  (job.params.fail_in_round === job.round ? `no luck in ${job.round}` : undefined);
 const outputs: Record<string, string> = {};
 if (!failure) {
   const inputs = Object.entries(job.inputs).map(

@@ -55,7 +55,9 @@ import {
   noStates,
   stepChip,
 } from "../../core/src/workflow-graph.ts";
-import { type Successor, successorsOf } from "../../core/src/replaced-batches.ts";
+import type { MaybeMade } from "../../core/src/maybe-made.ts";
+import type { Successor } from "../../core/src/replaced-batches.ts";
+import { type MadeAgain, madeAgainIn } from "../../core/src/made-again.ts";
 import { batchStandings, heldIn, rentedStepsLeft, type StandingReport } from "./standing.ts";
 import type { Config } from "./config.ts";
 import { newestPicture, refuseUnseen, Refused } from "./review.ts";
@@ -211,10 +213,13 @@ function stepsOf(config: Config, report: StepsReport) {
   };
 }
 
-type NextRun = Successor & { rents?: string[] };
+type NextRun = Successor & { rents?: string[]; maybe_made?: string[] };
 
-function nextRunsOfFailed(shown: StandingReport, store: string): Record<string, NextRun> {
-  const successors = successorsOf(shown, store);
+function nextRunsOfFailed(
+  shown: StandingReport,
+  successors: MadeAgain,
+  maybeMade: MaybeMade = {},
+): Record<string, NextRun> {
   const runs = shown.assets.flatMap((asset) => asset.runs);
   const failed = new Set(
     runs.filter(({ steps }) => steps.some(({ state }) => state === "failed")).map(({ batch }) => batch),
@@ -222,7 +227,11 @@ function nextRunsOfFailed(shown: StandingReport, store: string): Record<string, 
   return Object.fromEntries(
     [...failed].map((batch) => {
       const rents = rentedStepsLeft(shown, batch);
-      const next = { ...successors.get(batch), ...(rents.length ? { rents } : {}) };
+      const next = {
+        ...successors.get(batch),
+        ...(rents.length ? { rents } : {}),
+        ...(maybeMade[batch] ? { maybe_made: maybeMade[batch] } : {}),
+      };
       return [batch, next];
     }),
   );
@@ -230,8 +239,9 @@ function nextRunsOfFailed(shown: StandingReport, store: string): Record<string, 
 
 const withBatches = (config: Config, report: StepsReport, runnerWorks: boolean) => {
   const shown = stepsOf(config, report);
-  const batches = batchStandings(shown, runnerWorks, heldIn(shown, config.store));
-  return { ...shown, batches, nextRuns: nextRunsOfFailed(shown, config.store) };
+  const successors = madeAgainIn(report);
+  const batches = batchStandings(shown, runnerWorks, heldIn(shown, config.store), successors);
+  return { ...shown, batches, nextRuns: nextRunsOfFailed(shown, successors, report.maybe_made) };
 };
 
 const runnerWorksOn = (config: Config) => isHeld(runnerLockName(config.store));

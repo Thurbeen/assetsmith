@@ -1,4 +1,5 @@
-import type { AssetSteps, Run, Step } from "../../core/src/steps.ts";
+import { saidOf } from "../../core/src/made-again.ts";
+import type { AssetSteps, Run, Step, StepsReport } from "../../core/src/steps.ts";
 
 export type HomeItem = { text: string; who: string; since?: string; action?: { label: string; href: string } };
 
@@ -9,6 +10,7 @@ export type HomeInput = {
   rentalsEnabled: boolean;
   gates: { id: string; label: string; waiting: unknown[] }[];
   positions: { status: string; gate?: string }[];
+  madeAgain: StepsReport["made_again"];
 };
 
 type Located = { asset: string; run: Run; step: Step };
@@ -107,7 +109,12 @@ export function home(input: HomeInput) {
   });
   const rentalsOff = input.rentalsEnabled
     ? []
-    : stagesOf(sound.filter(({ step }) => step.kind === "stage" && step.state === "queued" && isRented(step))).map(
+    : stagesOf(
+        sound.filter(
+          ({ run, step }) =>
+            step.kind === "stage" && step.state === "queued" && isRented(step) && !input.madeAgain[run.batch],
+        ),
+      ).map(
         (group): HomeItem => ({
           text: `${subject(group)}: rentals off (no rented GPU starts)`,
           who: "you",
@@ -135,13 +142,18 @@ export function home(input: HomeInput) {
     };
   });
   const failedSteps = stagesOf(sound.filter(({ step }) => step.state === "failed")).map((group): HomeItem => {
-    const { error, kind } = (group[0] as Located).step;
+    const { run, step } = group[0] as Located;
+    const { error, kind } = step;
     const why = error ? ` (${error})` : "";
+    const successor = input.madeAgain[run.batch];
+    const whatNext = successor
+      ? `${successor.maybe_by ? "and no run tries it again by itself" : "with nothing to run again"}: ${saidOf(successor)}`
+      : "and the next run tries again";
     return {
       text:
         kind === "gate"
           ? `${subject(group)}: did not pass, and a new run does not repeat it${why}`
-          : `${subject(group)}: failed, and the next run tries again${why}`,
+          : `${subject(group)}: failed, ${whatNext}${why}`,
       who: "the runner",
       action: runsLink,
     };

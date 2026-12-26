@@ -38,6 +38,7 @@ function homePage({ dashboard, config }: Scope) {
     rentalsEnabled: report.rentals.enabled,
     gates: flow.gates,
     positions: flow.assets,
+    madeAgain: report.made_again,
   });
 }
 

@@ -29,6 +29,8 @@ const EXPECTED: Record<string, Cell[]> = {
   lantern: [drawn("concept", "done"), drawn("shape", "done")],
 };
 
+const JUG_THAT_FAILS_FIRST = { files: ["jug.glb"], fail_in_round: "r1" };
+
 describe("Assets: an asset shows the steps of its own runs", {
   skip: findChromium() ? false : "no Chromium found: set CHROME_BIN to run the browser checks",
 }, () => {
@@ -48,7 +50,7 @@ describe("Assets: an asset shows the steps of its own runs", {
     const thrown = join(world.store, "_pipeline", "queue", "throw-1.json");
     writeFileSync(thrown, readFileSync(thrown, "utf8").replaceAll(/"placement":\s*"local"/g, '"placement": "rented"'));
     add("glaze-1", "mug", [stage("glaze", { params: { fail: "the kiln is cold" } })]);
-    const jug = { id: "jug", kind: "prop", params: { sculpt: { fail: "no clay" } } };
+    const jug = { id: "jug", kind: "prop", params: { sculpt: JUG_THAT_FAILS_FIRST } };
     const vase = { id: "vase", kind: "prop", params: { sculpt: { files: ["vase.glb"] } } };
     assert.equal(addBatch(world, batch(world, "jugs-1", [jug, vase], [stage("sculpt")])).code, 0);
     cli(world, "run", "--all");
@@ -138,7 +140,7 @@ describe("Assets: an asset shows the steps of its own runs", {
       return browser.evaluate<string>("document.querySelector('.asset-stage [data-failed-next]').textContent");
     };
     assert.match(await sculpt(), /thurcast batch run jugs-1/, "nothing made it yet");
-    const mesh = stage("mesh", { params: { files: ["jug.glb"] } });
+    const mesh = stage("mesh", { params: JUG_THAT_FAILS_FIRST });
     assert.equal(addBatch(world, batch(world, "jugs-2", ["jug"], [mesh], { round: "r2" })).code, 0);
     cli(world, "run", "--batch", "jugs-2");
     const remade = await sculpt();

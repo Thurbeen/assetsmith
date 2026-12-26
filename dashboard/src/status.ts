@@ -14,6 +14,8 @@ import { agentCapOf } from "../../core/src/rental/settings.ts";
 import type { ResultType } from "../../core/src/result-type.ts";
 import { GPU_LOCK_NAME, isHeld, runnerLockName } from "../../core/src/runner/lock.ts";
 import type { TitleOf } from "../../core/src/runner/titles.ts";
+import type { Successor } from "../../core/src/replaced-batches.ts";
+import { madeAgainIn, saidOf } from "../../core/src/made-again.ts";
 import { readRequests } from "../../core/src/regenerate-requests.ts";
 import type { RegenerateRequest } from "../../core/src/schema/regenerate.ts";
 import { assetList, countsByType, type ListedAsset } from "./asset-list.ts";
@@ -50,7 +52,13 @@ export type RunningStage = {
   last_sign_at?: string;
 };
 
-export type FailedStage = { batch: string; asset: string; stage: string; error: string; next: string };
+export type FailedStage = {
+  batch: string;
+  asset: string;
+  stage: string;
+  error: string;
+  next?: string;
+} & Successor;
 
 export type RequestToAnswer = Pick<RegenerateRequest, "id" | "assets" | "comment" | "asked_at"> & { next: string };
 
@@ -90,8 +98,9 @@ export type Status = {
 
 const ON_THE_PAGE = "on the page: no command yet";
 
-function failedStage(rows: Placed[], row: Placed): FailedStage {
+function failedStage(rows: Placed[], row: Placed, successor: Successor | undefined): FailedStage {
   const { asset, run, step } = row;
+  if (successor) return { batch: run.batch, asset, stage: step.stage, error: step.error || step.detail, ...successor };
   return isFailedCheck(rows, row)
     ? {
         batch: run.batch,
@@ -193,8 +202,9 @@ function readStatus(config: Config, env: NodeJS.ProcessEnv): Status {
   const rows = rowsOf(report);
   const decisions = decisionsInEveryRun(report);
   const waiting = [...decisions, ...imagesToReview(config), ...directionToConfirm(config.store)];
-  const batches = batchStandings(report, runnerWorks, heldIn(report, config.store)).map(
-    ({ name, title, standing, stages, approval, reason, next }): BatchStanding => ({
+  const successors = madeAgainIn(report);
+  const batches = batchStandings(report, runnerWorks, heldIn(report, config.store), successors).map(
+    ({ name, title, standing, stages, approval, reason, next, redone_by, maybe_by }): BatchStanding => ({
       name,
       ...(title === undefined ? {} : { title }),
       standing,
@@ -202,6 +212,9 @@ function readStatus(config: Config, env: NodeJS.ProcessEnv): Status {
       ...(approval === undefined ? {} : { approval }),
       ...(reason === undefined ? {} : { reason }),
       ...(next === undefined ? {} : { next }),
+      ...(redone_by === undefined ? {} : { redone_by }),
+      ...(maybe_by === undefined ? {} : { maybe_by }),
+      ...(report.maybe_made?.[name] ? { maybe_made: report.maybe_made[name] } : {}),
     }),
   );
   const { rentals } = report;
@@ -222,7 +235,9 @@ function readStatus(config: Config, env: NodeJS.ProcessEnv): Status {
     waiting,
     without_files: resultsWithoutFiles(config.store, rows),
     requests,
-    failed: rows.filter((row) => isFailed(rows, row)).map((row) => failedStage(rows, row)),
+    failed: rows
+      .filter((row) => isFailed(rows, row))
+      .map((row) => failedStage(rows, row, successors.get(row.run.batch))),
     spend: {
       rentals: rentals.enabled ? "on" : "off",
       spent: rentals.spent,
@@ -266,13 +281,18 @@ const countsOf = ({ done, failed, total }: StageCounts) =>
 
 function batchRows(
   found: Status,
-  { name, title = name, standing, stages, approval, reason, next }: BatchStanding,
+  { name, title = name, standing, stages, approval, reason, next, redone_by, maybe_by, maybe_made = [] }: BatchStanding,
 ): string[] {
   const failures = found.failed.filter((each) => each.batch === name);
-  const nexts = [...new Set([...failures.map((each) => each.next), ...(next ? [next] : [])])];
+  const nexts = [...new Set([...failures.map((each) => each.next), next])].filter((each) => each !== undefined);
   return [
     row(standing, [title, countsOf(stages), approval && NO_APPROVAL, reason].filter(Boolean).join("  ")),
     ...failures.map((each) => row("", `${each.asset} ${each.stage}: ${firstLine(each.error)}`)),
+    ...(redone_by ? [row("", `nothing to run again: ${saidOf({ redone_by })}`)] : []),
+    ...(maybe_by
+      ? [row("", `not offered: ${saidOf({ maybe_by })}; ${startOf(name)} --again starts it all the same`)]
+      : []),
+    ...maybe_made.map((said) => row("", said)),
     ...nexts.map((each) => row("", `next: ${each}`)),
   ];
 }

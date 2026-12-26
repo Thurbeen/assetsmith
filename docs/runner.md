@@ -47,14 +47,17 @@ Each takes `--json`. `--store` defaults to `THURCAST_STORE`.
 | --- | --- |
 | `run` | nothing; it lists the ready batches and exits 4 |
 | `run --batch NAME` | that batch, also when it rents, under the [checks of a rental](rental.md#a-rented-batch-starts-by-its-name) |
+| `run --batch NAME --again` | that batch, also when later batches made all it has left, or may have |
 | `run --all` | every ready batch with no rented stage; it names the ready ones that rent and leaves them out |
 
 `thurcast batch run`, `thurcast batch run BATCH` and `thurcast batch run --all` do the same. A name together with `--all` is wrong usage (exit 2). A batch on hold or stopped is neither listed nor started, with or without its name, until it is resumed. `--dry-run` without a name still plans every queued batch, and with `--all` only those that rent nothing.
 
+**Work that later batches made is not made twice.** When later batches [made all that a failed batch has left](pipeline.md#work-that-later-batches-made), `run` does not list it as ready, `run --all` leaves it out and names those batches, and its own name is refused with the reason (exit 1) before anything is rented or run. The same holds when a later model may be the missing one and the store cannot tell; the reason then says so. Only its name together with `--again` starts it. When that new try fails, the work asked for is left once more, so the batch is tried again like any failed one: a batch that rents by its name, one that rents nothing also by `--all`. `--again` with `--all`, or without a name, is wrong usage. It passes no hold, ceiling, agent cap or allowance. The runner asks at the start of the run, while it holds the store's lock, and with `--all` once more when the turn of a batch comes. It is the same for a batch that rents and one that runs on this computer. `run --dry-run --batch NAME` says that a run would refuse it, and with `--again` what would be paid once more.
+
 With `--json`, `started` tells the two answers apart:
 
-- **Listed, exit 4:** `{"started": false, "ready": [...], "projected_cost": 0.18, "next": {"one": "...", "all_local": "..."}}`. Each entry of `ready` has `batch`, `title`, `jobs` (those that can start now), `where` (the places its steps run), `rents`, `projected_cost`, `problem` (why a run would refuse it, the agent cap included, or why its cost is not known; else `null`) and `command`, which starts it. `projected_cost` is `null` when no price is known, and the total leaves that batch out: such a batch can still start, at the price the provider gives then. A batch that a run would refuse whole, such as one that rents while rentals are off, has `jobs` 0 and no cost.
-- **Started, exit 0 or 1:** the report of the run with `"started": true`. With `--all` it also has `left`, the ready batches that rent, in the shape of `ready`.
+- **Listed, exit 4:** `{"started": false, "ready": [...], "made_again": [...], "projected_cost": 0.18, "next": {"one": "...", "all_local": "..."}}`. Each entry of `ready` has `batch`, `title`, `jobs` (those that can start now), `where` (the places its steps run), `rents`, `projected_cost`, `problem` (why a run would refuse it, the agent cap included, or why its cost is not known; else `null`) and `command`, which starts it. `projected_cost` is `null` when no price is known, and the total leaves that batch out: such a batch can still start, at the price the provider gives then. A batch that a run would refuse whole, such as one that rents while rentals are off, has `jobs` 0 and no cost. Each entry of `made_again` has `batch`, `by` (the later batches), `reason`, and `in_doubt` when the store cannot tell whether they made it.
+- **Started, exit 0 or 1:** the report of the run with `"started": true`. With `--all` it also has `left`, the ready batches that rent, in the shape of `ready`. `made_again` names the batches it left out because later batches made their work.
 
 ## A batch
 
@@ -210,6 +213,7 @@ _pipeline/jobs/<job key>/
 | Type | When |
 | --- | --- |
 | `thurcast.batch.started`, `.resumed` | before a batch's first job in a run |
+| `thurcast.batch.released` | when a stopped or held batch is released; it still counts as one that later work may cover |
 | `thurcast.stage.running` | a worker is about to start |
 | `thurcast.stage.produced`, `.checked` | the outputs are recorded |
 | `thurcast.stage.failed`, `.stopped` | a job failed, or `stop` recorded a stop |

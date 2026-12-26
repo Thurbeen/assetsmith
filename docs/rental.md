@@ -74,6 +74,7 @@ A batch with a rented stage starts only when it is named, one name per run: `thu
 
 - Without a name, `batch run` starts nothing. It lists each ready batch with what it would rent and the total, and exits 4 ([the answer](runner.md#which-batches-a-run-starts)).
 - `batch run --all` starts only batches with no rented stage, and names the ready ones that rent with the command for each. No word starts several rented batches.
+- A batch whose work later batches made, or may have made, is refused by its name too, before a machine is asked for: only `--again` [starts it](runner.md#which-batches-a-run-starts), under the same limits.
 - `POST /api/runs/start` without `batch` does what `--all` does.
 
 ## Estimates and the agent cap

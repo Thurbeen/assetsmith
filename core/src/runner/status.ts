@@ -6,6 +6,7 @@ import { batchTitles } from "./titles.ts";
 import { runnerSeenSince, type WhatIsAlive, whyCutShort } from "./cut-short.ts";
 import { rentalsReport } from "../rentals-report.ts";
 import { startOf } from "../standing.ts";
+import { type LeftOut, leftOutOf, workMadeAgain } from "../made-again.ts";
 
 export type StageStatus = {
   stage: string;
@@ -54,6 +55,7 @@ function stageStatus(
   noteOf: (plan: StagePlan) => string | undefined,
   events: RecordedEvent[],
   alive: WhatIsAlive,
+  leftOut: LeftOut | undefined,
 ): StageStatus {
   const note = noteOf(plan);
   const noted = note ? { note } : {};
@@ -95,7 +97,7 @@ function stageStatus(
       state: "stopped",
       round: plan.round,
       job_key: previous.job_key,
-      note: `${cutShort}; next: ${startOf(plan.batch.name)}`,
+      note: `${cutShort}; ${leftOut ? leftOut.reason : `next: ${startOf(plan.batch.name)}`}`,
     };
   if (elsewhere && !cutShort) return { stage: plan.stage, state: "queued", note: `running in batch ${elsewhere}` };
   if (previous?.state === "running" && !cutShort)
@@ -121,9 +123,11 @@ export function statusReport(store: string, now = Date.now()): StatusReport {
   const events = readEvents(store);
   const alive = { runnerWorks: runnerWorked(), machines, now };
   const titles = batchTitles(entries);
+  const madeAgain = workMadeAgain(store);
   return {
     store,
     batches: entries.map((entry) => {
+      const leftOut = leftOutOf(madeAgain, entry.batch.name);
       const refusal = refusals.get(entry);
       const plans = refusal ? [] : planBatch(store, entry.batch, manifests, decisions);
       return {
@@ -134,7 +138,9 @@ export function statusReport(store: string, now = Date.now()): StatusReport {
         ...(entry.stop ? { stop: entry.stop } : {}),
         assets: entry.batch.assets.map(({ id }) => ({
           id,
-          stages: plans.filter((plan) => plan.asset === id).map((plan) => stageStatus(plan, noteOf, events, alive)),
+          stages: plans
+            .filter((plan) => plan.asset === id)
+            .map((plan) => stageStatus(plan, noteOf, events, alive, leftOut)),
         })),
       };
     }),

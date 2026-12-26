@@ -6,6 +6,16 @@ import type { QueueEntry } from "../runner/schema.ts";
 import { queueAsRun } from "../runner/stage-settings.ts";
 import { isAskedFor, type WhichBatches } from "../runner/which-batches.ts";
 import {
+  allLeftOut,
+  type LeftOut,
+  leftOutLine,
+  leftOutOf,
+  type MadeAgain,
+  refusalOf,
+  laterWork,
+  maybeMadeLines,
+} from "../made-again.ts";
+import {
   batchLimitName,
   type GpuChoice,
   fallbacksOf,
@@ -48,11 +58,18 @@ const mayRun = (plan: StagePlan) => plan.kind === "runnable" || (plan.kind === "
 export type DryRun = {
   dry_run: true;
   rentals: PlannedRental[];
+  made_again: LeftOut[];
+  maybe_made: string[];
   projected_cost: number;
   spent: number;
   ceiling: number | null;
   would_refuse: string | null;
 };
+
+export type AskedAgain = { again?: boolean; madeAgain?: MadeAgain };
+
+export const madeOnceMore = ({ batch, reason }: LeftOut, cost: number): string =>
+  `batch ${batch}: ${reason}, and --again starts it all the same: ${cost > 0 ? `about ${usd(cost)} would be paid once more` : "it would be made once more"}`;
 
 const isLookedForFirst = ({ id, deleted_at }: RentalInstance) => id === null && deleted_at === null;
 
@@ -60,12 +77,18 @@ export function dryRun(
   store: string,
   only?: WhichBatches,
   notQueuedYet: QueueEntry[] = [],
+  { again = false, madeAgain: known }: AskedAgain = {},
 ): { report: DryRun; lines: string[] } {
+  const { madeAgain, maybeMade } = known ? { madeAgain: known, maybeMade: {} } : laterWork(store);
   const rentals = readSettings(store).rentals;
   const queued = queueAsRun(store, notQueuedYet);
+  const named = typeof only === "string" ? leftOutOf(madeAgain, only) : undefined;
+  const leftOut = typeof only === "string" ? (named ? [named] : []) : allLeftOut(madeAgain, queued);
   const entries = queued.filter(
     ({ state, batch }) =>
-      (typeof only === "string" || state !== "stopped") && (only === undefined || isAskedFor(batch, only)),
+      (typeof only === "string" || !madeAgain.has(batch.name)) &&
+      (typeof only === "string" || state !== "stopped") &&
+      (only === undefined || isAskedFor(batch, only)),
   );
   if (typeof only === "string" && entries.length === 0) throw new Refusal(`no batch named ${only} is in the queue`);
   for (const entry of entries) {
@@ -158,7 +181,7 @@ export function dryRun(
     }
   }
   const total = planned.reduce((sum, rental) => sum + rental.projected_cost, 0);
-  const wouldRefuse =
+  const refusedByALimit =
     planned.length === 0
       ? null
       : (missingSetting(rentals) ??
@@ -170,6 +193,13 @@ export function dryRun(
           : overCeiling({ ceiling: rentals.ceiling, spent: spentSoFar, projected: total })) ??
         null);
   lines.push(...planned.flatMap(whatTheRunMayAdd));
+  const wouldRefuse = named && !again ? refusalOf(named) : refusedByALimit;
+  lines.push(...(named ? (again ? [madeOnceMore(named, total)] : []) : leftOut.map(leftOutLine)));
+  const maybe = maybeMadeLines(
+    maybeMade,
+    entries.map(({ batch }) => batch.name),
+  );
+  lines.push(...maybe);
   if (planned.length === 0) lines.push("no queued batch has a job for a rented GPU");
   else
     lines.push(
@@ -181,6 +211,8 @@ export function dryRun(
     report: {
       dry_run: true,
       rentals: planned,
+      made_again: leftOut,
+      maybe_made: maybe,
       projected_cost: total,
       spent: spentSoFar,
       ceiling: rentals?.ceiling ?? null,

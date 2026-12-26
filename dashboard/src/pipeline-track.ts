@@ -3,6 +3,7 @@ import { assetsAtSteps } from "../../core/src/paths.ts";
 import { ContractError } from "../../core/src/contract.ts";
 import { keepingHashesOfUnchangedFiles } from "../../core/src/runner/file-hash.ts";
 import { Refusal } from "../../core/src/runner/queue.ts";
+import { NOTHING_MADE_AGAIN } from "../../core/src/made-again.ts";
 import { rentedStepsLeft } from "../../core/src/standing.ts";
 import type { Scope } from "./api.ts";
 import type { Config } from "./config.ts";
@@ -26,7 +27,10 @@ export type Track = {
   firstProblems: Problem[];
 };
 type Rents = { cost: number | null; steps: string[] };
-type Problem = Pick<PathBatch, "name" | "title" | "standing" | "reason" | "failure" | "replaced_by" | "redone_by"> & {
+type Problem = Pick<
+  PathBatch,
+  "name" | "title" | "standing" | "reason" | "failure" | "replaced_by" | "redone_by" | "maybe_by" | "maybe_made"
+> & {
   rents?: Rents;
 };
 export type ProblemText = { reason?: string; error?: string };
@@ -48,6 +52,8 @@ export const problemOf = ({
   failure,
   replaced_by,
   redone_by,
+  maybe_by,
+  maybe_made,
   rents,
 }: Problem): Problem => ({
   name,
@@ -57,6 +63,8 @@ export const problemOf = ({
   ...(failure ? { failure: { ...failure, error: firstLine(failure.error) } } : {}),
   ...(replaced_by === undefined ? {} : { replaced_by }),
   ...(redone_by === undefined ? {} : { redone_by }),
+  ...(maybe_by === undefined ? {} : { maybe_by }),
+  ...(maybe_made === undefined ? {} : { maybe_made }),
   ...(rents ? { rents } : {}),
 });
 
@@ -64,7 +72,11 @@ function rentsOfTheNextRun(scope: Scope, batch: string): Rents | undefined {
   const steps = rentedStepsLeft(reportOf(scope.config), batch);
   const unpricedRun = steps.length ? { cost: null, steps } : undefined;
   try {
-    const { rentals, unpriced, projected_cost: cost } = keepingHashesOfUnchangedFiles(() => dryRunOf(scope, batch));
+    const {
+      rentals,
+      unpriced,
+      projected_cost: cost,
+    } = keepingHashesOfUnchangedFiles(() => dryRunOf(scope, batch, [], { madeAgain: NOTHING_MADE_AGAIN }));
     if (unpriced.length) return unpricedRun;
     return rentals.length ? { cost, steps: rentals.flatMap(({ stages }) => stages) } : undefined;
   } catch (error) {
@@ -81,14 +93,14 @@ function rentsOfARerun({ config }: Scope, batch: string, { asset, step }: PathFa
   return isRented ? { cost: null, steps: [step] } : undefined;
 }
 
-function rentsNow(scope: Scope, { name, failure, replaced_by, redone_by }: PathBatch): { rents?: Rents } {
-  if (!failure || replaced_by !== undefined || redone_by !== undefined) return {};
+function rentsNow(scope: Scope, { name, failure, replaced_by, redone_by, maybe_by }: PathBatch): { rents?: Rents } {
+  if (!failure || replaced_by !== undefined || redone_by !== undefined || maybe_by !== undefined) return {};
   const rents = failure.kind === "gate" ? rentsOfARerun(scope, name, failure) : rentsOfTheNextRun(scope, name);
   return rents ? { rents } : {};
 }
 
-const hasNothingToRun = ({ replaced_by, redone_by }: PathBatch) =>
-  Number(replaced_by !== undefined || redone_by !== undefined);
+const hasNothingToRun = ({ replaced_by, redone_by, maybe_by }: PathBatch) =>
+  Number(replaced_by !== undefined || redone_by !== undefined || maybe_by !== undefined);
 
 const problemsIn = (paths: BatchPath[]) =>
   paths

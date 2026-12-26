@@ -1,6 +1,7 @@
 import { isNotContinued, NOT_CONTINUED } from "./review-asks.ts";
 import type { Starter } from "./rental/allowance.ts";
-import { type Successor, successorsOf } from "./replaced-batches.ts";
+import { type MadeAgain, madeAgainIn } from "./made-again.ts";
+import type { MaybeMade } from "./maybe-made.ts";
 import type { Gate } from "./runner/schema.ts";
 import {
   decisionsInEveryRun,
@@ -69,6 +70,8 @@ export type PathBatch = {
   redone?: number;
   replaced_by?: string;
   redone_by?: string[];
+  maybe_by?: string[];
+  maybe_made?: string[];
   failure?: PathFailure;
 };
 
@@ -272,7 +275,8 @@ function lineOf(
     failed,
     now,
     successors,
-  }: { report: StandingReport; failed: Row[]; now: RunnerNow; successors: Map<string, Successor> },
+    maybeMade,
+  }: { report: StandingReport; failed: Row[]; now: RunnerNow; successors: MadeAgain; maybeMade: MaybeMade },
 ): PathBatch[] {
   const { name, runs, jobs } = batch;
   const alone = { ...report, assets: jobs.map(({ asset, run }) => ({ id: asset, runs: [run] })) };
@@ -297,6 +301,7 @@ function lineOf(
       ...(startedBy ? { started_by: startedBy } : {}),
       ...(redone > 0 ? { redone } : {}),
       ...successors.get(name),
+      ...(maybeMade[name] ? { maybe_made: maybeMade[name] } : {}),
       ...failureOf(failedHere),
     },
   ];
@@ -352,8 +357,10 @@ export function pathsOf(report: StepsReport, now: RunnerNow = runningNow(report)
     });
   const batches = [...Map.groupBy(jobsOf(shown), ({ run }) => run.batch)].map(batchNamed);
   const failed = rows.filter((row) => isFailed(rows, row));
-  const successors = successorsOf(shown, report.store);
-  const lines = batches.flatMap((batch) => lineOf(batch, { report: shown, failed, now, successors }));
+  const successors = madeAgainIn(report);
+  const lines = batches.flatMap((batch) =>
+    lineOf(batch, { report: shown, failed, now, successors, maybeMade: report.maybe_made ?? {} }),
+  );
   const seen: Seen = {
     lines: new Map(lines.map((line) => [line.name, line])),
     rowsAtStep: Map.groupBy(stageRows, ({ step }) => step.stage),
@@ -368,7 +375,9 @@ export function pathsOf(report: StepsReport, now: RunnerNow = runningNow(report)
     ends.every(({ state }) => state === "done") ? ends.slice(0, 1) : [],
   );
   const blocked = assetsIn(stageRows).filter(({ state }) => state === "blocked");
-  const [first] = lines.filter(({ standing }) => WAITING.includes(standing)).sort(firstToRead);
+  const [first] = lines
+    .filter(({ standing, redone_by, maybe_by }) => WAITING.includes(standing) && !redone_by && !maybe_by)
+    .sort(firstToRead);
   return {
     paths,
     answers: {

@@ -3,7 +3,23 @@ import { envVar } from "../../core/src/compat.ts";
 import { ContractError } from "../../core/src/contract.ts";
 import { machineRefusal, usd } from "../../core/src/estimate.ts";
 import { overCeiling } from "../../core/src/rental/budget.ts";
-import { dryRun, type PlannedRental, whatTheRunMayAdd } from "../../core/src/rental/dry-run.ts";
+import {
+  type AskedAgain,
+  dryRun,
+  madeOnceMore,
+  type PlannedRental,
+  whatTheRunMayAdd,
+} from "../../core/src/rental/dry-run.ts";
+import {
+  allLeftOut,
+  type LeftOut,
+  leftOutOf,
+  type MadeAgain,
+  NOTHING_MADE_AGAIN,
+  refusalOf,
+  laterWork,
+  maybeMadeLines,
+} from "../../core/src/made-again.ts";
 import { canStart, isStopped, placementOf, plansOf, whereItRuns, willRun } from "../../core/src/ready-batches.ts";
 import { agentCapOf } from "../../core/src/rental/settings.ts";
 import { rentalsReport } from "../../core/src/rentals-report.ts";
@@ -27,6 +43,8 @@ export type DryRunReport = {
   jobs: number;
   stages: StageToStart[];
   rentals: PlannedRental[];
+  made_again: LeftOut[];
+  maybe_made: string[];
   will_rent: PlannedRental[];
   not_for_an_agent: string[];
   unpriced: string[];
@@ -73,7 +91,7 @@ function rentalsOf(
   notQueuedYet: QueueEntry[],
 ): { rentals: PlannedRental[]; unpriced?: string } {
   try {
-    return { rentals: dryRun(store, name, notQueuedYet).report.rentals };
+    return { rentals: dryRun(store, name, notQueuedYet, { madeAgain: NOTHING_MADE_AGAIN }).report.rentals };
   } catch (error) {
     if (!(error instanceof Refusal || error instanceof ContractError)) throw error;
     return { rentals: [], unpriced: error.message };
@@ -128,10 +146,13 @@ function entriesOf(
   store: string,
   only: WhichBatches | undefined,
   notQueuedYet: QueueEntry[],
+  madeAgain: MadeAgain,
 ): QueueEntry[] {
   const entries = queueAsRun(store, notQueuedYet);
   if (typeof only !== "string")
-    return entries.filter(({ state, batch }) => state !== "stopped" && (!only || isAskedFor(batch, only)));
+    return entries.filter(
+      ({ state, batch }) => state !== "stopped" && !madeAgain.has(batch.name) && (!only || isAskedFor(batch, only)),
+    );
   const named = entries.filter(({ batch }) => batch.name === only);
   if (named.length === 0)
     throw new Refusal(`no batch named ${only} is in the queue: ${commandIn(scope, "batch list")} shows the batches`);
@@ -154,14 +175,23 @@ const nothingStarts = (only: WhichBatches | undefined): string => {
     : `no job of batch ${only} can start now`;
 };
 
-export function dryRunOf(scope: Scope, only?: WhichBatches, notQueuedYet: QueueEntry[] = []): DryRunReport {
+export function dryRunOf(
+  scope: Scope,
+  only?: WhichBatches,
+  notQueuedYet: QueueEntry[] = [],
+  { again = false, madeAgain }: AskedAgain = {},
+): DryRunReport {
   const store = storeOf(scope);
   assertRunnerStore(store);
-  const entries = entriesOf(scope, store, only, notQueuedYet);
+  const { madeAgain: successors, maybeMade } = madeAgain ? { madeAgain, maybeMade: {} } : laterWork(store);
+  const entries = entriesOf(scope, store, only, notQueuedYet, successors);
+  const named = typeof only === "string" ? leftOutOf(successors, only) : undefined;
+  const leftOut = typeof only === "string" ? (named ? [named] : []) : allLeftOut(successors, queueAsRun(store));
+  const refusedAgain = named && !again ? refusalOf(named) : undefined;
   const spending = spendingOf(store);
   const plans = entries.map((entry) => planOf(store, spending, entry, scope.config.steps.labels, notQueuedYet));
   const stopped = entries.filter(({ state }) => state === "stopped").map((entry) => stoppedText(scope, entry));
-  const stages = stopped.length ? [] : plans.flatMap((plan) => plan.stages);
+  const stages = stopped.length || refusedAgain ? [] : plans.flatMap((plan) => plan.stages);
   const rentals = plans.flatMap((plan) => plan.rentals);
   const projected = sumOf(rentals);
   const spentSoFar = spending.spentOn();
@@ -178,7 +208,17 @@ export function dryRunOf(scope: Scope, only?: WhichBatches, notQueuedYet: QueueE
   const unpriced = plans.flatMap((plan) => plan.unpriced);
   const notForAnAgent = plans.flatMap((plan) => plan.overAgentCap);
   const refusedOrOver = plans.flatMap((plan) => plan.problems);
+  const maybe = maybeMadeLines(
+    maybeMade,
+    entries.map(({ batch }) => batch.name),
+  );
   const problems = [
+    ...maybe,
+    ...(named
+      ? again
+        ? [madeOnceMore(named, projected)]
+        : []
+      : leftOut.map(({ batch, reason }) => `batch ${batch} is left out: ${reason}`)),
     ...refusedOrOver,
     ...notForAnAgent,
     ...unpriced,
@@ -190,13 +230,17 @@ export function dryRunOf(scope: Scope, only?: WhichBatches, notQueuedYet: QueueE
     ...machinesThatFit.flatMap(whatTheRunMayAdd),
     ...(gpuIsHeld ? [`${GPU_IS_HELD}${keepsMachines ? KEPT_MEANWHILE : ""}`] : []),
   ];
-  const idle = stages.length ? null : (stopped[0] ?? refusedOrOver[0] ?? unpriced[0] ?? nothingStarts(only));
+  const idle = stages.length
+    ? null
+    : (refusedAgain ?? stopped[0] ?? refusedOrOver[0] ?? unpriced[0] ?? nothingStarts(only));
   return {
     dry_run: true,
     batch: typeof only === "string" ? only : null,
     jobs: stages.reduce((sum, { assets }) => sum + assets.length, 0),
     stages,
     rentals,
+    made_again: leftOut,
+    maybe_made: maybe,
     will_rent: machinesThatFit,
     not_for_an_agent: notForAnAgent,
     unpriced,

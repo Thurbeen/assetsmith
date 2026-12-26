@@ -19,6 +19,7 @@ import { RERUN, type TitleOf } from "./titles.ts";
 import { type RunReport, runQueue } from "./runner.ts";
 import { isRoundOf } from "../versions.ts";
 import type { WhichBatches } from "./which-batches.ts";
+import { leftOutLine } from "../made-again.ts";
 
 const EXIT_FAILED = 1;
 
@@ -49,7 +50,7 @@ export function runLocally(
   store: string,
   only: WhichBatches,
   warn: (message: string) => void,
-  { waitForGpu = false, startedBy }: { waitForGpu?: boolean; startedBy?: Starter } = {},
+  { waitForGpu = false, again = false, startedBy }: { waitForGpu?: boolean; again?: boolean; startedBy?: Starter } = {},
 ): Promise<RunReport> {
   const fleet = fleetPublisher();
   if (!fleet) warn("fleet is not installed: events are not published");
@@ -63,6 +64,7 @@ export function runLocally(
     warn,
     waitForGpu,
     only,
+    again,
     ...(startedBy ? { startedBy } : {}),
   });
 }
@@ -76,6 +78,7 @@ export function runLines(report: RunReport, titleOf: TitleOf = (name) => name): 
       (r) =>
         `rented   batch ${titleOf(r.batch)}, worker ${r.worker}: ${r.outcome}, ${r.jobs} jobs ran, ${r.remaining} remain${r.cost === undefined ? "" : `, $${r.cost.toFixed(4)} for ${(r.billed_seconds ?? 0).toFixed(1)} s`}${r.reason ? ` (${r.reason})` : ""}`,
     ),
+    ...report.made_again.map(leftOutLine),
     ...report.batches.map((b) => `batch ${titleOf(b.name)}: ${b.state}`),
     `${report.ok ? "ok" : "FAILED"}: ${report.ran} jobs ran, ${report.skipped} skipped, ${report.failed.length} failed, ${report.waiting.length} waiting, ${report.refused.length} batches refused`,
   ];

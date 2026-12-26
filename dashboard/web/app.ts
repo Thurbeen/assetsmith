@@ -1,4 +1,4 @@
-import { failedStepNext, type Rents } from "./failed-next.ts";
+import { failedStepNext, type Rents, inDoubt, mayBeMade, nothingToRunAgain, rentsFor } from "./failed-next.ts";
 import {
   askedType,
   countTypes,
@@ -182,6 +182,8 @@ type Problem = {
   failure?: { asset: string; step: string; kind: "stage" | "gate"; ran?: string; error: string; others: number };
   replaced_by?: string;
   redone_by?: string[];
+  maybe_by?: string[];
+  maybe_made?: string[];
   rents?: Rents;
 };
 type Track = {
@@ -571,6 +573,8 @@ type BatchStanding = {
   cut_short?: string;
   refusal?: RefusedStart;
   failedCheck?: { asset: string; stage: string; count: number };
+  redone_by?: string[];
+  maybe_by?: string[];
 };
 type StepsReport = {
   runner: boolean;
@@ -581,7 +585,12 @@ type StepsReport = {
   rentals: Rentals;
   waits?: RentalWait[];
   batches?: BatchStanding[];
-  nextRuns?: Record<string, { replaced_by?: string; redone_by?: string[]; rents?: string[] }>;
+  nextRuns?: Record<
+    string,
+    { replaced_by?: string; redone_by?: string[]; maybe_by?: string[]; rents?: string[]; maybe_made?: string[] }
+  >;
+  maybe_made?: Record<string, string[]>;
+  made_again?: Record<string, object>;
 };
 type WorkflowGraph = {
   nodes: { stage?: string; estimate?: RunEstimate; assets: { asset: string; picture?: string }[] }[];
@@ -5652,18 +5661,32 @@ function nextForBatch(batch: BatchStanding): string {
   return step ? steps[step]() : later ? `<p class="note">${esc(later)}</p>` : "";
 }
 
-function failedText({ stages, failedCheck }: BatchStanding): string {
-  const jobs = stages.failed - (failedCheck?.count ?? 0);
+function nextOfFailedJobs(batch: string): string {
+  const { maybe_made: maybe, rents } = state.steps?.nextRuns?.[batch] ?? {};
+  if (!maybe) return "The next run tries again.";
+  const cost = rents ? ` ${rentsFor({ cost: null, steps: rents })}.` : "";
+  return `${mayBeMade(maybe)}${cost} The button shows the plan and the cost, and asks before it starts.`;
+}
+
+function checksText({ failedCheck }: BatchStanding): string {
   const others = (failedCheck?.count ?? 0) - 1;
-  const checks = failedCheck
+  return failedCheck
     ? `<p>The check of ${esc(failedCheck.stage)} did not pass for ${esc(failedCheck.asset)}${others > 0 ? `, and ${counted(others, "other check", "other checks")} did not pass` : ""}. A new run does not repeat it: change its settings on the page of the asset and queue it again.</p>`
     : "";
-  return `${jobs > 0 ? `<p>${counted(jobs, "job", "jobs")} failed. The next run tries again.</p>` : ""}${checks}`;
+}
+
+function failedText(batch: BatchStanding): string {
+  const { name, stages, failedCheck } = batch;
+  const jobs = stages.failed - (failedCheck?.count ?? 0);
+  return `${jobs > 0 ? `<p>${counted(jobs, "job", "jobs")} failed. ${nextOfFailedJobs(name)}</p>` : ""}${checksText(batch)}`;
 }
 
 function batchText(batch: BatchStanding, wait: RentalWait | undefined): string {
-  const { name, standing, reason, refusal, step } = batch;
-  if (refusal) return refusedText(name, refusal);
+  const { name, standing, reason, refusal, step, redone_by: newer, maybe_by: unsure } = batch;
+  const refused = refusal ? refusedText(name, refusal) : "";
+  if (newer) return `${refused}<p>${nothingToRunAgain(name, newer)}</p>${checksText(batch)}`;
+  if (unsure) return `${refused}<p>${inDoubt(name, unsure, state.steps?.maybe_made?.[name])}</p>${checksText(batch)}`;
+  if (refused) return refused;
   if (standing === "waiting for a machine" && wait) return waitingText(wait);
   if (standing === "failed") return failedText(batch);
   if (step === "release")
@@ -6974,6 +6997,7 @@ async function runStageOnly(button: HTMLElement) {
 const HOLDS: string[] = ["queued", "waiting"];
 
 function runActions(run: Run): string {
+  if (state.steps?.made_again?.[run.batch]) return "";
   const batch = esc(run.batch);
   if (run.state === "stopped") {
     const stillHolds = run.stopAfter && run.stop !== `stopped after ${run.stopAfter}`;
