@@ -80,7 +80,7 @@ type Judging = {
   results: Result[];
   queuedAt: string | undefined;
   batchTried: string | undefined;
-  lastTryOf: LastTryOf;
+  lastTryOf: LastTryOf | undefined;
   makesNoModel: (stage: string) => boolean;
   drawn: AssetPictures;
   isOfOtherVersions: (result: Result) => boolean;
@@ -89,8 +89,7 @@ type Judging = {
 function openSince(asset: string, missing: Step, run: Run, { queuedAt, lastTryOf }: Judging): string | undefined {
   const inputs = stagesOf(run).filter((step) => missing.needs?.includes(step.stage) && isAccepted(run, step));
   return [
-    lastTried([missing]),
-    lastTryOf(run.batch, asset, missing.stage)?.at,
+    lastTryOf ? lastTryOf(run.batch, asset, missing.stage)?.at : lastTried([missing]),
     queuedAt,
     ...inputs.map(({ ended_at }) => ended_at),
   ]
@@ -102,8 +101,7 @@ function openSince(asset: string, missing: Step, run: Run, { queuedAt, lastTryOf
 function judgeRun({ id: asset, runs }: AssetRuns, run: Run, judging: Judging): Judged[] {
   const { results: all, batchTried, lastTryOf, makesNoModel, drawn, isOfOtherVersions } = judging;
   const left = stagesOf(run).filter((step) => !isAccepted(run, step));
-  const hasNoDate = (missing: Step) =>
-    endedAtAnUnknownTime(missing) && lastTryOf(run.batch, asset, missing.stage) === undefined;
+  const hasNoDate = (missing: Step) => endedAtAnUnknownTime(missing) && !lastTryOf?.(run.batch, asset, missing.stage);
   const at = runs.indexOf(run);
   const sinceOf = new Map(left.map((missing) => [missing, openSince(asset, missing, run, judging)]));
   const isAfter = (missing: Step, { batch, step }: Result) => {
@@ -198,24 +196,31 @@ function judgeRun({ id: asset, runs }: AssetRuns, run: Run, judging: Judging): J
   });
 }
 
-const mayBeStarted = (runs: Run[], { wasReleased = () => false, wasRefusedAMachine = () => false }: Known) =>
-  runs.some(
-    (run) =>
-      run.stop !== undefined ||
-      run.state === "stopped" ||
-      wasReleased(run.batch) ||
-      run.steps.some(({ state }) => state === "failed" || state === "stopped") ||
-      stagesOf(run).some((step) => !isAccepted(run, step) && wasRefusedAMachine(run.batch, step.stage)),
+function wasTriedInVain(asset: string, run: Run, step: Step, known: Known): boolean {
+  if (isAccepted(run, step) || known.hasAResultToCollect?.(run.batch, asset, step.stage)) return false;
+  const ended = step.state === "failed" || step.state === "stopped";
+  if (!known.lastTryOf) return ended;
+  const last = known.lastTryOf(run.batch, asset, step.stage);
+  return last !== undefined && (ended || (last.madeNothing && step.state !== "running"));
+}
+
+const mayBeStarted = (asset: string, run: Run, known: Known) =>
+  run.stop !== undefined ||
+  run.state === "stopped" ||
+  known.wasReleased?.(run.batch) ||
+  run.steps.some(({ kind, state }) => kind === "gate" && (state === "failed" || state === "stopped")) ||
+  stagesOf(run).some(
+    (step) =>
+      wasTriedInVain(asset, run, step, known) ||
+      (!isAccepted(run, step) && known.wasRefusedAMachine?.(run.batch, step.stage)),
   );
 
-export function neverOfferedAgainstTheFirstRule(job: Judged, runs: Run[], finishedBy: string[] | undefined): Judged {
-  if (!finishedBy || job.outcome !== "to make" || job.isOfferedInAnyCase) return job;
+export function neverOfferedAgainstTheFirstRule(job: Judged, heldBy: Run | undefined): Judged {
+  if (!heldBy || job.outcome !== "to make" || job.isOfferedInAnyCase) return job;
   if (job.later) return { ...job, outcome: "in doubt" };
-  const maker = runs.findLast(
-    (run) => finishedBy.includes(run.batch) && stagesOf(run).every((step) => isAccepted(run, step)),
-  );
-  const step = maker && (stagesOf(maker).find(({ stage }) => stage === job.missing.stage) ?? stagesOf(maker).at(-1));
-  return { ...job, outcome: "in doubt", ...(maker && step ? { later: { batch: maker.batch, step } } : {}) };
+  const steps = stagesOf(heldBy);
+  const step = steps.find(({ stage }) => stage === job.missing.stage) ?? steps.at(-1);
+  return { ...job, outcome: "in doubt", ...(step ? { later: { batch: heldBy.batch, step } } : {}) };
 }
 
 const batchesOf = (judged: Judged[], outcomes: Outcome[]) => [
@@ -255,28 +260,27 @@ export function judgeBatches({ assets }: { assets: AssetRuns[] }, store: string,
   const successors = new Map<string, Successor>();
   const judged = new Map<string, Judged[]>();
   for (const [batch, runsOfBatch] of Map.groupBy(all, (run) => run.batch)) {
-    const lastTryOf = known.lastTryOf ?? (() => undefined);
-    const triedInVain = assets.some(({ id, runs }) =>
-      runs.some(
-        (run) =>
-          run.batch === batch &&
-          stagesOf(run).some(
-            (step) =>
-              !isAccepted(run, step) &&
-              step.state !== "running" &&
-              lastTryOf(batch, id, step.stage)?.madeNothing &&
-              !known.hasAResultToCollect?.(batch, id, step.stage),
-          ),
-      ),
-    );
-    if (!triedInVain && !mayBeStarted(runsOfBatch, known)) continue;
+    const heldBy = finished.get(batch)?.makers;
+    const isJudged =
+      heldBy || assets.some(({ id, runs }) => runs.some((run) => run.batch === batch && mayBeStarted(id, run, known)));
+    if (!isJudged) continue;
     const batchTried = lastTried(runsOfBatch.flatMap((run) => stagesOf(run).filter((step) => !isAccepted(run, step))));
     const jobs = assets.flatMap((asset) =>
       asset.runs
         .filter((run) => run.batch === batch)
         .flatMap((run) =>
-          judgeRun(asset, run, { ...judgingOf(asset), queuedAt: known.queuedAt?.(batch), batchTried, lastTryOf })
-            .map((job) => neverOfferedAgainstTheFirstRule(job, asset.runs, finished.get(batch)?.redone_by))
+          judgeRun(asset, run, {
+            ...judgingOf(asset),
+            queuedAt: known.queuedAt?.(batch),
+            batchTried,
+            lastTryOf: known.lastTryOf,
+          })
+            .map((job) =>
+              neverOfferedAgainstTheFirstRule(
+                job,
+                heldBy?.find((maker) => asset.runs.includes(maker)),
+              ),
+            )
             .map((job) => ({
               ...job,
               counts:

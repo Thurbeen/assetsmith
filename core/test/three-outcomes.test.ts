@@ -405,13 +405,12 @@ test("a batch that another one replaced names it, whatever its jobs are", () => 
 });
 
 test("what main holds back is in doubt at least, whatever else the new rule finds", () => {
-  const runs = [old([failed("sculpt", CURRENT)]), later(CURRENT)];
   const job = { asset: "lamp", missing: failed("sculpt", CURRENT), outcome: "to make" as const };
-  const held = neverOfferedAgainstTheFirstRule(job, runs, ["newer"]);
+  const held = neverOfferedAgainstTheFirstRule(job, later(CURRENT));
   assert.deepEqual([held.outcome, held.later?.batch], ["in doubt", "newer"]);
-  assert.equal(neverOfferedAgainstTheFirstRule(job, runs, undefined).outcome, "to make");
+  assert.equal(neverOfferedAgainstTheFirstRule(job, undefined).outcome, "to make");
   const ruled = { ...job, isOfferedInAnyCase: true as const };
-  assert.equal(neverOfferedAgainstTheFirstRule(ruled, runs, ["newer"]).outcome, "to make");
+  assert.equal(neverOfferedAgainstTheFirstRule(ruled, later(CURRENT)).outcome, "to make");
 });
 
 const NAMED: { shape: string; runs: Run[]; names: string }[] = [
@@ -461,7 +460,7 @@ test("the text says nothing about pictures that were not compared", () => {
     "sculpt of newer made a model of lamp later. It may be the missing sculpt or something else: its file is not found here; the record does not say that both take the same picture.",
   ]);
   const job: Judged = { asset: "lamp", missing: failed("sculpt", CURRENT), outcome: "to make" };
-  assert.deepEqual(saidOf([neverOfferedAgainstTheFirstRule(job, [later(CURRENT)], ["newer"])]), [
+  assert.deepEqual(saidOf([neverOfferedAgainstTheFirstRule(job, later(CURRENT))]), [
     "mesh of newer made a model of lamp later. It may be the missing sculpt or something else.",
   ]);
 });

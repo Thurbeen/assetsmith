@@ -722,6 +722,62 @@ describe("each later result and each missing job is judged by itself", () => {
     assert.match(said, /sculpt of makes-lantern made a model of lantern/);
   });
 
+  test("a try of the same job by another batch does not make a job that was made look newer", () => {
+    const world = makeWorld();
+    const shared = failsAlways("sculpt", 1);
+    make(world, "old", ["lantern"], [shared]);
+    make(world, "newer", ["lantern"], [made("sculpt")]);
+    make(world, "shares-it", ["lantern"], [shared, stage("notes", { params: { files: ["n.txt"] } })]);
+    refusesOld(world, /all it has left to run was made by newer/);
+  });
+
+  test("a shared job that was cut short in another batch is no redo that a person asked for", async () => {
+    const world = makeWorld();
+    const release = join(world.store, "..", "go");
+    const held = (step: string) => stage(step, { params: { files: ["a.glb"], hold_until_file: release } });
+    const killDuring = async (name: string, stages: Stages) => {
+      queue(world, name, ["lantern"], stages);
+      const before = started(world).length;
+      const runner = cliStart(world, "run", "--batch", name);
+      await until(() => started(world).length === before + 1, "the job to start");
+      runner.child.kill("SIGKILL");
+      await runner.exited;
+      process.kill(workerNotes(world).at(-1)?.pid ?? 0, "SIGKILL");
+    };
+    await killDuring("old", [held("hull"), held("sculpt")]);
+    await killDuring("shares-it", [held("sculpt")]);
+    writeFileSync(release, "");
+    make(world, "newer", ["lantern"], [made("hull"), made("sculpt")]);
+    refusesOld(world, /all it has left to run was made by newer/);
+  });
+
+  test("a batch that no run tried is offered when only another batch failed the same job", () => {
+    const world = makeWorld();
+    make(world, "first", ["lantern"], [failsAlways("sculpt", 1)]);
+    queue(world, "old", ["lantern"], [failsAlways("sculpt", 1)]);
+    make(world, "newer", ["lantern"], [made("hull")]);
+    const report = stepsReport(world.store);
+    assert.equal(report.made_again.old, undefined);
+    assert.equal(report.maybe_made?.old, undefined);
+  });
+
+  test("the text about a held batch names the model that came after the last try of each asset", () => {
+    const world = makeWorld();
+    const both = ["anvil", "lantern"];
+    const failed = failsAlways("sculpt", 1);
+    make(world, "first", both, [failed]);
+    queue(world, "again-anvil", ["anvil"], [failed, stage("lid", { params: { files: ["l.txt"] } })]);
+    queue(world, "makes-anvil", ["anvil"], [made("sculpt")]);
+    make(world, "makes-both", both, [stage("sculpt", { params: { files: ["d.glb"] } })]);
+    run(world, "again-anvil");
+    run(world, "makes-anvil");
+    queue(world, "old", both, [failed]);
+    refusesOld(world, /may have made/);
+    const said = (stepsReport(world.store).maybe_made?.old ?? []).join();
+    assert.match(said, /sculpt of makes-anvil made a model of anvil/);
+    assert.match(said, /sculpt of makes-both made a model of lantern/);
+  });
+
   test("a batch that waited since before a later batch ran sees its result, whichever was queued first", () => {
     const world = makeWorld();
     queue(world, "newer", ["lantern"], [made("sculpt")]);

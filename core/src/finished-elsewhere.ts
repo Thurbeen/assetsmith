@@ -48,9 +48,13 @@ function covers(run: Run, left: Step[], makesModels: Set<string>): boolean {
 }
 
 export type FinishedBy = { replaced_by?: string; redone_by?: string[] };
+export type FoundElsewhere = FinishedBy & { makers?: Run[] };
 
-export function finishedElsewhere({ assets }: { assets: { runs: Run[] }[] }, store: string): Map<string, FinishedBy> {
-  const successors = new Map<string, FinishedBy>();
+export function finishedElsewhere(
+  { assets }: { assets: { runs: Run[] }[] },
+  store: string,
+): Map<string, FoundElsewhere> {
+  const successors = new Map<string, FoundElsewhere>();
   const runs = assets.flatMap((asset) => asset.runs);
   const names = new Set(runs.map(({ batch }) => batch));
   const failed = new Set(
@@ -71,10 +75,10 @@ export function finishedElsewhere({ assets }: { assets: { runs: Run[] }[] }, sto
       return runs.findLast(
         (run) =>
           run.batch !== batch && !run.stop && finishedAlone(run, runs, since, store) && covers(run, left, makesModels),
-      )?.batch;
+      );
     });
     if (makers.length && makers.every((maker) => maker !== undefined))
-      successors.set(batch, { redone_by: [...new Set(makers)] });
+      successors.set(batch, { redone_by: [...new Set(makers.map((maker) => maker.batch))], makers });
   }
   for (const { batch, stop = "" } of runs) {
     const named = NAMED_IN_A_STOP.exec(stop)?.[1];
