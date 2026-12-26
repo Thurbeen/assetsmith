@@ -17,6 +17,7 @@ function mostPairs<Job, Result>(jobs: Job[], fitting: Fitting<Job, Result>): Map
 
 export function waysToPair<Job, Result>(jobs: Job[], fitting: Fitting<Job, Result>) {
   const pairs = mostPairs(jobs, fitting);
+  const taken = new Set(pairs.values());
   const others = (job: Job) => jobs.filter((each) => each !== job);
   const without =
     (result: Result): Fitting<Job, Result> =>
@@ -25,6 +26,6 @@ export function waysToPair<Job, Result>(jobs: Job[], fitting: Fitting<Job, Resul
   return {
     pairs,
     isServedInEveryWay: (job: Job) => pairs.has(job) && mostPairs(others(job), fitting).size < pairs.size,
-    isLeftOverInSomeWay: (result: Result) => mostPairs(jobs, without(result)).size === pairs.size,
+    isLeftOverInSomeWay: (result: Result) => !taken.has(result) || mostPairs(jobs, without(result)).size === pairs.size,
   };
 }

@@ -89,20 +89,20 @@ function reportOf({ jobs, later, order }: Store) {
   };
 }
 
-function everyWay(jobs: Job[], results: Later[], fits: (job: Job, result: Later) => boolean): Map<Job, Later>[] {
+function waysOf<OneJob, Result>(
+  jobs: OneJob[],
+  results: Result[],
+  fits: (job: OneJob, result: Result) => boolean,
+): Map<OneJob, Result>[] {
   const [job, ...rest] = jobs;
-  if (!job) return [new Map()];
-  const unserved = everyWay(rest, results, fits);
+  if (job === undefined) return [new Map()];
   const served = results
     .filter((result) => fits(job, result))
-    .flatMap((result) =>
-      everyWay(
-        rest,
-        results.filter((each) => each !== result),
-        fits,
-      ).map((way) => new Map([...way, [job, result]])),
-    );
-  return [...unserved, ...served];
+    .flatMap((result) => {
+      const others = results.filter((each) => each !== result);
+      return waysOf(rest, others, fits).map((way) => new Map([...way, [job, result]]));
+    });
+  return [...waysOf(rest, results, fits), ...served];
 }
 
 function outcomeByTheRule({ jobs, later }: Store, mainHolds: boolean): Outcome {
@@ -120,7 +120,7 @@ function outcomeByTheRule({ jobs, later }: Store, mainHolds: boolean): Outcome {
     !job.asksRedo &&
     (isGood(result) || result.state === "undated") &&
     !(isOfTheCurrentOnly(job) && result.picture === "older");
-  const all = everyWay(jobs, later, fits);
+  const all = waysOf(jobs, later, fits);
   const most = Math.max(...all.map(({ size }) => size));
   const ways = all.filter(({ size }) => size === most);
   const ruledExceptions = (job: Job) =>
@@ -253,4 +253,151 @@ for (const seed of [1, 2, 3])
       const shuffled = check({ jobs, later, order: order.toSorted(() => random(3) - 1) });
       assert.deepEqual(shuffled.named, inOrder.named, `another order: ${shuffled.said}`);
     }
+  });
+
+type Made = {
+  stage: string;
+  picture: Picture;
+  day: number;
+  sameWorkAs?: string;
+  isRefused: boolean;
+  isUndated: boolean;
+  isLost: boolean;
+};
+type LaterBatch = { shows: number[]; isStopped: boolean; isUnfinished: boolean };
+type DatedJob = { stage: string; pictures: Picture[]; triedOn?: number };
+type LayeredStore = { jobs: DatedJob[]; queuedOn: number; made: Made[]; batches: LaterBatch[]; old: number[] };
+
+const onDay = (day: number) => `2026-01-${String(day).padStart(2, "0")}`;
+
+function layeredReport({ jobs, made, batches, old }: LayeredStore, order: number[]) {
+  const shown = made.map(({ stage, picture, day, sameWorkAs, isRefused, isUndated, isLost }, index) => {
+    const path = `made-${index}/${stage}.glb`;
+    return step(stage, {
+      inputs: taking([picture]),
+      outputs: isLost ? [{ name: path, path: `away/${path}`, sha256: path, media: "model" }] : modelAt(path),
+      ...(isUndated ? {} : { ended_at: onDay(day) }),
+      ...(isRefused ? { refused: true } : {}),
+      ...(sameWorkAs ? { work: { files: `${sameWorkAs} work` } } : {}),
+    });
+  });
+  const missing = jobs.map(({ stage, pictures, triedOn }) =>
+    step(stage, {
+      state: triedOn === undefined ? "queued" : "failed",
+      inputs: taking(pictures),
+      work: { files: `${stage} work` },
+      ...(triedOn === undefined ? {} : { ended_at: onDay(triedOn) }),
+    }),
+  );
+  const stepsAt = (indexes: number[]) => indexes.flatMap((index) => shown[index] ?? []);
+  const later = batches.map(({ shows, isStopped, isUnfinished }, index) => ({
+    ...run(`later-${index}`, [...stepsAt(shows), ...(isUnfinished ? [step("extra", { state: "failed" })] : [])]),
+    ...(isStopped ? { stop: "a person looks first" } : {}),
+  }));
+  const seen = JOB_NAMES.map((stage) => step(stage, { outputs: modelAt(`seen/${stage}.glb`) }));
+  return {
+    assets: [
+      {
+        id: "lamp",
+        runs: [run("old", [...missing, ...stepsAt(old)]), ...order.flatMap((index) => later[index] ?? [])],
+      },
+      { id: "fan", runs: [run("seen", seen)] },
+    ],
+  };
+}
+
+function outcomeOfLayers({ jobs, queuedOn, made, batches, old }: LayeredStore, mainHolds: boolean): Outcome {
+  const foreign = made.filter((_, index) => !old.includes(index) && batches.some(({ shows }) => shows.includes(index)));
+  const isFinished = ({ shows, isStopped, isUnfinished }: LaterBatch) =>
+    !isStopped && !isUnfinished && shows.every((index) => made[index] && !made[index].isRefused && !made[index].isLost);
+  const isFromAFinishedBatch = (result: Made) =>
+    batches.some((batch) => batch.shows.includes(made.indexOf(result)) && isFinished(batch));
+  const isLater = ({ triedOn = 0 }: DatedJob, { day }: Made) => day > Math.max(triedOn, queuedOn);
+  const isOfTheCurrentOnly = ({ pictures }: DatedJob) => pictures.every((picture) => picture === "current");
+  const fits = (job: DatedJob, result: Made) =>
+    !result.isUndated &&
+    isLater(job, result) &&
+    isFromAFinishedBatch(result) &&
+    (result.stage === job.stage ||
+      result.sameWorkAs === job.stage ||
+      (result.stage === "game" && job.pictures.includes(result.picture)));
+  const mayBe = (job: DatedJob, result: Made) =>
+    !result.isRefused &&
+    (result.isUndated || isLater(job, result)) &&
+    ((result.isLost && !result.isUndated && result.stage === job.stage) ||
+      !(isOfTheCurrentOnly(job) && result.picture === "older"));
+  const every = waysOf(jobs, foreign, fits);
+  const most = Math.max(...every.map(({ size }) => size));
+  const ways = every.filter(({ size }) => size === most);
+  const outcomes = jobs.map((job): Outcome => {
+    if (ways.every((way) => way.has(job))) return "made again";
+    const isPossible = (way: Map<DatedJob, Made>) =>
+      way.has(job) || foreign.some((result) => ![...way.values()].includes(result) && mayBe(job, result));
+    if (ways.some(isPossible)) return "in doubt";
+    const triedForMain = Math.max(0, ...jobs.map(({ triedOn = 0 }) => triedOn));
+    const isLaterForMain = ({ day }: Made) => triedForMain > 0 && day > triedForMain;
+    const laterOnes = foreign.filter((result) => result.isUndated || isLater(job, result) || isLaterForMain(result));
+    const onlyOthersCameLater =
+      isOfTheCurrentOnly(job) && laterOnes.length > 0 && laterOnes.every(({ picture }) => picture === "older");
+    return mainHolds && !onlyOthersCameLater ? "in doubt" : "offered";
+  });
+  if (outcomes.includes("offered")) return "offered";
+  return outcomes.every((outcome) => outcome === "made again") ? "made again" : "in doubt";
+}
+
+for (const seed of [4, 5, 6])
+  test(`batches of several steps that share results, with a date for each job, do too, seed ${seed}`, () => {
+    const random = randomFrom(seed);
+    const oneOf = <Item>(items: Item[]): Item => items[random(items.length)] as Item;
+    const seen = { "made again": 0, "in doubt": 0, offered: 0, shared: 0 };
+    for (let round = 0; round < 4000; round += 1) {
+      const jobs = jobsWith(JOB_NAMES.slice(0, 1 + random(3)).map(() => oneOf(PICTURES))).map(
+        ({ stage, pictures }): DatedJob => ({
+          stage,
+          pictures,
+          ...(random(3) === 0 ? {} : { triedOn: 3 + random(9) }),
+        }),
+      );
+      const made = Array.from(
+        { length: 1 + random(4) },
+        (_, index): Made => ({
+          stage: oneOf([...JOB_NAMES, "mesh", "game"]),
+          picture: oneOf(["current", "older"]),
+          day: 2 + 4 * index + random(4),
+          ...(random(3) === 0 ? { sameWorkAs: oneOf(JOB_NAMES) } : {}),
+          isRefused: random(10) === 0,
+          isUndated: random(10) === 0,
+          isLost: random(10) === 0,
+        }),
+      );
+      const batches = Array.from({ length: 1 + random(3) }, (): LaterBatch => {
+        const names = new Set<string>();
+        const shows = made.flatMap(({ stage }, index) => {
+          if (random(2) === 0 || names.has(stage)) return [];
+          names.add(stage);
+          return [index];
+        });
+        return { shows, isStopped: random(10) === 0, isUnfinished: random(10) === 0 };
+      }).filter(({ shows }) => shows.length > 0);
+      const old = made.flatMap(({ stage, isRefused }, index) =>
+        random(6) === 0 && !isRefused && ["mesh", "game"].includes(stage) ? [index] : [],
+      );
+      const layered = { jobs, queuedOn: 3 + random(4), made, batches, old: old.slice(0, 1) };
+      const said = JSON.stringify(layered);
+      const answers = [batches.map((_, index) => index), batches.map((_, index) => index).toReversed()].map((order) => {
+        const report = layeredReport(layered, order);
+        const found = successorsOf(report, store, {
+          picturesOf: () => DRAWN,
+          wasReleased: () => true,
+          queuedAt: () => onDay(layered.queuedOn),
+        }).get("old");
+        const outcome: Outcome = found?.redone_by ? "made again" : found?.maybe_by ? "in doubt" : "offered";
+        assert.equal(outcome, outcomeOfLayers(layered, finishedElsewhere(report, store).has("old")), said);
+        seen[outcome] += 1;
+        return outcome;
+      });
+      assert.equal(new Set(answers).size, 1, `another order: ${said}`);
+      if (made.some((_, index) => batches.filter(({ shows }) => shows.includes(index)).length > 1)) seen.shared += 1;
+    }
+    for (const [what, times] of Object.entries(seen)) assert.ok(times > 100, `${what}: ${times} stores`);
   });

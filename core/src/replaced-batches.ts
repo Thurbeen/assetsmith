@@ -1,4 +1,3 @@
-import { placeOf } from "./bulk.ts";
 import { type AssetPictures, NO_PICTURES } from "./current-picture.ts";
 import { ADDED_MODEL_STAGE, RENDER } from "./result-type.ts";
 import {
@@ -8,25 +7,11 @@ import {
   isAccepted,
   isModel,
   lastTried,
-  pathsOfRun,
   stagesOf,
 } from "./finished-elsewhere.ts";
 import { waysToPair } from "./pairings.ts";
+import { type Result, resultsOf } from "./later-results.ts";
 import type { Run, Step } from "./steps.ts";
-
-const isLost = (store: string, { outputs }: Step) => outputs.some(({ path }) => placeOf(store, path) === "missing");
-
-type IsAfter = (step: Step, run: Run) => boolean;
-
-function finishedAfter(run: Run, runs: Run[], isAfter: IsAfter, store: string): boolean {
-  const steps = stagesOf(run);
-  const paths = pathsOfRun(run);
-  const elsewhere = new Set(runs.filter((other) => other !== run).flatMap(pathsOfRun));
-  return (
-    steps.every((step) => isAccepted(run, step) && isAfter(step, run)) &&
-    paths.every((path) => !elsewhere.has(path) && placeOf(store, path) !== "missing")
-  );
-}
 
 export const picturesTaken = ({ inputs }: Step): string[] =>
   inputs.flatMap(({ media, name, sha256 }) => (media === "image" && !RENDER.test(name) ? [sha256] : []));
@@ -49,7 +34,8 @@ export type Known = {
   picturesOf?: (asset: string) => AssetPictures;
   wasReleased?: (batch: string) => boolean;
   wouldStart?: (batch: string, asset: string, stage: string) => boolean;
-  firstRefusedAMachineAt?: (batch: string, stage: string) => string | undefined;
+  wasRefusedAMachine?: (batch: string, stage: string) => boolean;
+  queuedAt?: (batch: string) => string | undefined;
 };
 type AssetRuns = { id: string; runs: Run[] };
 
@@ -87,49 +73,45 @@ function comparedPictures(missing: Step, later: Step, drawn: AssetPictures): Pic
   return meets(pictures, drawn.ofOtherVersions) ? "another" : "of no version";
 }
 
-type LaterResult = Later & { run: Run };
+type Judging = {
+  results: Result[];
+  queuedAt: string | undefined;
+  batchTried: string | undefined;
+  makesNoModel: (stage: string) => boolean;
+  drawn: AssetPictures;
+  isOfOtherVersions: (result: Result) => boolean;
+};
 
-const newestFirst = (one: LaterResult, other: LaterResult) =>
-  (other.step.ended_at ?? "").localeCompare(one.step.ended_at ?? "") || other.batch.localeCompare(one.batch);
+function openSince(missing: Step, run: Run, queuedAt: string | undefined): string | undefined {
+  const inputs = stagesOf(run).filter((step) => missing.needs?.includes(step.stage) && isAccepted(run, step));
+  return [lastTried([missing]), queuedAt, ...inputs.map(({ ended_at }) => ended_at)]
+    .flatMap((time) => time ?? [])
+    .toSorted()
+    .at(-1);
+}
 
 function judgeRun(
   { id: asset, runs }: AssetRuns,
   run: Run,
-  {
-    store,
-    batchTried,
-    firstRefusedAt,
-    makesNoModel,
-    drawn,
-  }: {
-    store: string;
-    batchTried: string | undefined;
-    firstRefusedAt: (step: Step) => string | undefined;
-    makesNoModel: (stage: string) => boolean;
-    drawn: AssetPictures;
-  },
+  { results: all, queuedAt, batchTried, makesNoModel, drawn, isOfOtherVersions }: Judging,
 ): Judged[] {
   const left = stagesOf(run).filter((step) => !isAccepted(run, step));
-  if (left.some(endedAtAnUnknownTime)) return left.map((missing) => ({ asset, missing, outcome: "to make" }));
-  const firstRefused = left.flatMap((step) => firstRefusedAt(step) ?? []).toSorted()[0];
-  const lastOwnTry = lastTried(stagesOf(run)) ?? "";
-  const refusedSince = firstRefused && firstRefused < lastOwnTry ? lastOwnTry : firstRefused;
-  const since = lastTried(left) ?? batchTried ?? refusedSince;
   const at = runs.indexOf(run);
-  const isAfter: IsAfter = ({ ended_at }, other) =>
-    since === undefined ? runs.indexOf(other) > at : (ended_at ?? "") > since;
-  const others = runs.filter(({ batch }) => batch !== run.batch);
-  const own = new Set(pathsOfRun(run));
-  const results: LaterResult[] = others
-    .flatMap((other) => stagesOf(other).map((step) => ({ batch: other.batch, step, run: other })))
-    .toSorted(newestFirst);
-  const isAcceptedSince = ({ step, run: other }: LaterResult) => isAccepted(other, step) && isAfter(step, other);
-  const models = results.filter(({ step }) => isModel(step) && step.outputs.every(({ path }) => !own.has(path)));
-  const modelsNotKnownToBeEarlier = models.filter(
-    ({ step, run: other }) => step.ended_at === undefined || isAfter(step, other),
-  );
-  const finished = results.filter(({ run: other }) => !other.stop && finishedAfter(other, runs, isAfter, store));
-  const finishedModels = finished.filter(({ step }) => isModel(step));
+  const sinceOf = new Map(left.map((missing) => [missing, openSince(missing, run, queuedAt)]));
+  const isAfter = (missing: Step, { batch, step }: Result) => {
+    const since = sinceOf.get(missing);
+    return since === undefined
+      ? runs.findIndex((other) => other.batch === batch) > at
+      : step.ended_at !== undefined && step.ended_at > since;
+  };
+  const results = all.filter(({ shownBy }) => !shownBy.has(run.batch));
+  const models = results.filter((result) => result.isModel);
+  const modelsNotKnownToBeEarlier = (missing: Step) =>
+    models.filter((result) => result.step.ended_at === undefined || isAfter(missing, result));
+  const triedForTheFirstRule = lastTried(left) ?? batchTried;
+  const isLaterForTheFirstRule = ({ step }: Result) =>
+    triedForTheFirstRule !== undefined && (step.ended_at ?? "") > triedForTheFirstRule;
+  const isGood = (result: Result) => result.isFromAFinishedBatch && result.isAccepted && !result.isLost;
 
   const waitsOnlyForWhatWasNotMade = ({ needs = [] }: Step): boolean =>
     needs.every((need) => left.some((step) => step.stage === need && waitsOnlyForWhatWasNotMade(step)));
@@ -141,11 +123,14 @@ function judgeRun(
   };
   const wasAddedForIt = (missing: Step, step: Step) =>
     step.stage === ADDED_MODEL_STAGE && meets(picturesTaken(step), picturesTaken(missing));
-  const resultsThatFit = (missing: Step): LaterResult[] => {
-    if (isARedoAskedForSince(missing)) return [];
-    const named = finished.filter(({ step }) => step.stage === missing.stage);
+  const resultsThatFit = (missing: Step): Result[] => {
+    if (isARedoAskedForSince(missing) || endedAtAnUnknownTime(missing)) return [];
+    const later = results.filter((result) => isGood(result) && isAfter(missing, result));
+    const named = later.filter(({ step }) => step.stage === missing.stage);
     if (makesNoModel(missing.stage)) return named;
-    const alike = finishedModels.filter(({ step }) => isTheSameWork(missing, step) || wasAddedForIt(missing, step));
+    const alike = later.filter(
+      (result) => result.isModel && (isTheSameWork(missing, result.step) || wasAddedForIt(missing, result.step)),
+    );
     return [...new Set([...named, ...alike])];
   };
   const fitting = new Map(left.map((missing) => [missing, resultsThatFit(missing)]));
@@ -153,25 +138,24 @@ function judgeRun(
 
   const takesOnlyTheCurrent = (missing: Step) =>
     meets(picturesTaken(missing), drawn.current) && !takesAnOlderPicture(missing, drawn);
-  const isOfOtherVersions = ({ step }: LaterResult) => comesOnlyFromOtherVersions(step, runs, drawn);
-  const resultsThatMayBe = (missing: Step): LaterResult[] => {
+  const resultsThatMayBe = (missing: Step): Result[] => {
     const lost = results.filter(
-      (each) => each.step.stage === missing.stage && isAcceptedSince(each) && isLost(store, each.step),
+      (result) => result.isLost && result.isAccepted && result.step.stage === missing.stage && isAfter(missing, result),
     );
     if (makesNoModel(missing.stage)) return lost;
-    const unlike = modelsNotKnownToBeEarlier.filter(
-      (each) => isAccepted(each.run, each.step) && !(takesOnlyTheCurrent(missing) && isOfOtherVersions(each)),
+    const unlike = modelsNotKnownToBeEarlier(missing).filter(
+      (result) => result.isAccepted && !(takesOnlyTheCurrent(missing) && isOfOtherVersions(result)),
     );
     return [...new Set([...lost, ...unlike])];
   };
-  const placeInItsBatch = (missing: Step) => (left.length === stagesOf(run).length ? left.indexOf(missing) : undefined);
-  const likeliest = (missing: Step, among: LaterResult[]) =>
-    among.find(({ step, run: other }) => stagesOf(other).indexOf(step) === placeInItsBatch(missing)) ?? among[0];
-  const compared = (missing: Step, { batch, step }: LaterResult) => ({
+  const placeOfAll = (missing: Step) => (left.length === stagesOf(run).length ? left.indexOf(missing) : undefined);
+  const likeliest = (missing: Step, among: Result[]) =>
+    among.find(({ placeInItsBatch }) => placeInItsBatch === placeOfAll(missing)) ?? among[0];
+  const compared = (missing: Step, { batch, step, isLost }: Result) => ({
     later: { batch, step },
     pictures: comparedPictures(missing, step, drawn),
     takesTheCurrent: meets(picturesTaken(missing), drawn.current),
-    isLost: isLost(store, step),
+    isLost,
   });
 
   return left.map((missing): Judged => {
@@ -179,17 +163,24 @@ function judgeRun(
     if (maker && ways.isServedInEveryWay(missing))
       return { asset, missing, outcome: "made", later: { batch: maker.batch, step: maker.step } };
     const isARedo = isARedoAskedForSince(missing);
-    const mayBeIt = isARedo
-      ? []
-      : [...(fitting.get(missing) ?? []), ...resultsThatMayBe(missing).filter(ways.isLeftOverInSomeWay)];
+    const mayBeIt =
+      isARedo || endedAtAnUnknownTime(missing)
+        ? []
+        : [...(fitting.get(missing) ?? []), ...resultsThatMayBe(missing).filter(ways.isLeftOverInSomeWay)];
     const doubt = likeliest(missing, mayBeIt);
     if (doubt) return { asset, missing, outcome: "in doubt", ...compared(missing, doubt) };
     const others = makesNoModel(missing.stage)
       ? []
-      : models.filter((each) => isAcceptedSince(each) && ways.isLeftOverInSomeWay(each));
+      : models.filter((each) => each.isAccepted && isAfter(missing, each) && ways.isLeftOverInSomeWay(each));
     const other = likeliest(missing, others);
+    const laterForEitherRule = models.filter(
+      (result) => isLaterForTheFirstRule(result) || modelsNotKnownToBeEarlier(missing).includes(result),
+    );
     const onlyOtherVersionsCameLater =
-      other !== undefined && takesOnlyTheCurrent(missing) && modelsNotKnownToBeEarlier.every(isOfOtherVersions);
+      !makesNoModel(missing.stage) &&
+      laterForEitherRule.length > 0 &&
+      takesOnlyTheCurrent(missing) &&
+      laterForEitherRule.every(isOfOtherVersions);
     return {
       asset,
       missing,
@@ -200,16 +191,14 @@ function judgeRun(
   });
 }
 
-const mayBeStarted = (runs: Run[], { wasReleased = () => false, firstRefusedAMachineAt = () => undefined }: Known) =>
+const mayBeStarted = (runs: Run[], { wasReleased = () => false, wasRefusedAMachine = () => false }: Known) =>
   runs.some(
     (run) =>
       run.stop !== undefined ||
       run.state === "stopped" ||
       wasReleased(run.batch) ||
       run.steps.some(({ state }) => state === "failed" || state === "stopped") ||
-      stagesOf(run).some(
-        (step) => !isAccepted(run, step) && firstRefusedAMachineAt(run.batch, step.stage) !== undefined,
-      ),
+      stagesOf(run).some((step) => !isAccepted(run, step) && wasRefusedAMachine(run.batch, step.stage)),
   );
 
 export function neverOfferedAgainstTheFirstRule(job: Judged, runs: Run[], finishedBy: string[] | undefined): Judged {
@@ -241,6 +230,19 @@ export function judgeBatches({ assets }: { assets: AssetRuns[] }, store: string,
   );
   const makesNoModel = (stage: string) => made.has(stage) && !made.get(stage)?.some(isModel);
   const finished = finishedElsewhere({ assets }, store);
+  const judgings = new Map<string, Omit<Judging, "queuedAt" | "batchTried">>();
+  const judgingOf = ({ id, runs }: AssetRuns) => {
+    const drawn = known.picturesOf?.(id) ?? NO_PICTURES;
+    const fromOthers = new Map<Result, boolean>();
+    const isOfOtherVersions = (result: Result) => {
+      const answer = fromOthers.get(result) ?? comesOnlyFromOtherVersions(result.step, runs, drawn);
+      fromOthers.set(result, answer);
+      return answer;
+    };
+    const judging = judgings.get(id) ?? { results: resultsOf(runs, store), makesNoModel, drawn, isOfOtherVersions };
+    judgings.set(id, judging);
+    return judging;
+  };
   const successors = new Map<string, Successor>();
   const judged = new Map<string, Judged[]>();
   for (const [batch, runsOfBatch] of Map.groupBy(all, (run) => run.batch)) {
@@ -250,13 +252,7 @@ export function judgeBatches({ assets }: { assets: AssetRuns[] }, store: string,
       asset.runs
         .filter((run) => run.batch === batch)
         .flatMap((run) =>
-          judgeRun(asset, run, {
-            store,
-            batchTried,
-            firstRefusedAt: ({ stage }) => known.firstRefusedAMachineAt?.(batch, stage),
-            makesNoModel,
-            drawn: known.picturesOf?.(asset.id) ?? NO_PICTURES,
-          })
+          judgeRun(asset, run, { ...judgingOf(asset), queuedAt: known.queuedAt?.(batch), batchTried })
             .map((job) => neverOfferedAgainstTheFirstRule(job, asset.runs, finished.get(batch)?.redone_by))
             .map((job) => ({
               ...job,

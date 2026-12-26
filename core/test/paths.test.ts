@@ -663,10 +663,10 @@ describe("a batch that a later one redid or replaced", () => {
     assert.deepEqual(redoneIn(world), ["both"]);
   });
 
-  test("names no batch that only shares the later model, before or after it was made", () => {
+  test("names the batch that made the later model, not one that only shares it", () => {
     const world = mugRemade();
     queue(world, "later", { mug: { mesh: FAILS_IN_OLD, frame: MODEL } }, undefined, "newer");
-    assert.equal(redoneIn(world), undefined, "a shared model is not told apart, so the rerun is offered");
+    assert.deepEqual(redoneIn(world), ["newer"]);
   });
 
   test("is replaced when a person stopped it for a batch that exists", () => {

@@ -65,9 +65,11 @@ A batch that failed, was stopped or released, was cut short or was refused a mac
 
 The jobs that count are those that a run would start or reach after them, as the runner plans it, and each redo that a person asked for. So a check that did not pass, a step that waits for an approval of a result that is already there, one whose given file changed, one that lacks the pinned shape try of its winner, one behind the step where the batch stops, and the steps behind these do not count. A step behind a job that the run makes first does count, also when a person must approve that job in between. A batch is offered when at least one of these jobs is still to make; it then runs whole. It is made again when all of them are, and in doubt otherwise. A queued batch that no run has tried is offered as it is.
 
-**A later result fits a missing job** when it was made after the last try, was not refused, has its files in the store and is one of these:
+**Each result and each job is judged by itself.** A result that several batches show is one result, named after the batch that made it. It is later than a job when it was made after the job was last tried, after the batch of the job was queued and after the inputs of the job were made. What happened to other jobs does not matter.
 
-- a step of the same name, in a batch that was not stopped and finished all its steps for that asset;
+**A later result fits a missing job** when it was not refused, a batch that shows it was not stopped and finished all its steps for that asset with their files in the store, and it is one of these:
+
+- a step of the same name;
 - a 3D model under another step name, made by the same tool with the same settings and the same input files in the same roles. The seed and the comments of a redo may differ. A job that still waits for a failed one has no input files yet: it counts when the later batch made the same chain of steps;
 - a model [added by hand](dashboard.md#2d-and-3d) with the very picture that the missing job takes (the same file content).
 

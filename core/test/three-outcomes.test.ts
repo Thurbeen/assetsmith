@@ -234,16 +234,16 @@ const FOUND_BY_REVIEWS: Case[] = [
   {
     shape: "a batch refused a machine",
     runs: [old([step("sculpt", {})]), run("newer", [model("newer", "sculpt", CURRENT)])],
-    known: { firstRefusedAMachineAt: (batch) => (batch === "old" ? "2026-01-01" : undefined) },
+    known: { wasRefusedAMachine: (batch) => batch === "old", queuedAt: () => "2026-01-01" },
     outcome: "made again",
   },
   {
-    shape: "a refusal from before a step of its own, which is newer than the later work",
+    shape: "a job whose input was made after the later work",
     runs: [
       old([model("old", "trim", NONE, { ended_at: "2026-01-03" }), step("sculpt", { needs: ["trim"] })]),
       run("newer", [model("newer", "sculpt", CURRENT)]),
     ],
-    known: { firstRefusedAMachineAt: (batch) => (batch === "old" ? "2026-01-01" : undefined) },
+    known: { wasRefusedAMachine: (batch) => batch === "old", queuedAt: () => "2026-01-01" },
     outcome: "offered",
   },
   {

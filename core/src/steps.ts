@@ -337,19 +337,17 @@ function inputsOf(plan: StagePlan, plans: StagePlan[]): StepFile[] {
 
 const ENDED_BEFORE_ITS_JOBS = new Set(["refused", "start-timeout"]);
 
-function firstRefusals(events: RecordedEvent[]): Map<string, string> {
-  const first = new Map<string, string>();
-  for (const { type, data, at } of events) {
-    const isRefusal =
-      type === "thurcast.rental.refused" ||
-      (type === "thurcast.rental.deleted" && ENDED_BEFORE_ITS_JOBS.has(String(data.ended)));
-    if (!isRefusal || !Array.isArray(data.stages)) continue;
-    for (const stage of data.stages) {
-      const key = JSON.stringify([data.batch, stage]);
-      if (!first.has(key)) first.set(key, at);
-    }
-  }
-  return first;
+function stepsRefusedAMachine(events: RecordedEvent[]): Set<string> {
+  return new Set(
+    events.flatMap(({ type, data }) => {
+      const isRefusal =
+        type === "thurcast.rental.refused" ||
+        (type === "thurcast.rental.deleted" && ENDED_BEFORE_ITS_JOBS.has(String(data.ended)));
+      return isRefusal && Array.isArray(data.stages)
+        ? data.stages.map((stage) => JSON.stringify([data.batch, stage]))
+        : [];
+    }),
+  );
 }
 
 function stageStep(plan: StagePlan, plans: StagePlan[], worker: string, context: Context): Step {
@@ -743,7 +741,8 @@ function readSteps(
   const waits = readWaits(store).filter((wait) => !over.has(wait.batch));
   const gateOf = gatesOf(entries.map(({ batch }) => ({ batch, plans: [] })));
   const released = releasedBatches(events);
-  const firstRefusedAt = firstRefusals(events);
+  const refusedAMachine = stepsRefusedAMachine(events);
+  const queuedAt = new Map(entries.map(({ batch, added_at }) => [batch.name, added_at]));
   const plansOfEach = Map.groupBy([...allPlans.values()].flat(), ({ batch, asset }) =>
     JSON.stringify([batch.name, asset]),
   );
@@ -760,7 +759,8 @@ function readSteps(
     },
     wasReleased: (batch) => released.has(batch),
     wouldStart: (batch, asset, stage) => starts.get(JSON.stringify([batch, asset]))?.has(stage) ?? false,
-    firstRefusedAMachineAt: (batch, stage) => firstRefusedAt.get(JSON.stringify([batch, stage])),
+    wasRefusedAMachine: (batch, stage) => refusedAMachine.has(JSON.stringify([batch, stage])),
+    queuedAt: (batch) => queuedAt.get(batch),
   });
   const made_again = Object.fromEntries(found.successors);
   const planAt = new Map(

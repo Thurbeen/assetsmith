@@ -597,3 +597,89 @@ test("a job that takes the current picture and an older one is in doubt, and the
   refusesOld(world, /newer may have made/);
   assert.match(JSON.stringify(stepsReport(world.store).maybe_made?.old), /the missing one takes the current picture/);
 });
+
+describe("each later result and each missing job is judged by itself", () => {
+  const FAILS = { files: ["a.glb"], fail_in_round: "old" };
+  const concept = stage("concept", { params: { files: ["c.png"] } });
+  const failing = (step: string, more = {}) => stage(step, { params: FAILS, ...more });
+  const made = (step: string, more = {}) => stage(step, { params: { files: ["b.glb"] }, ...more });
+  const jobsOf = (world: World) => started(world).join();
+
+  test("a repair batch that reuses a finished step of the batch makes its failed step again", () => {
+    const world = makeWorld();
+    make(world, "old", ["lantern"], [concept, failing("sculpt", { needs: ["concept"] })]);
+    make(world, "newer", ["lantern"], [concept, made("sculpt", { needs: ["concept"] })]);
+    refusesOld(world, /all it has left to run was made by newer/);
+  });
+
+  test("a later batch that builds on the result does not hide it", () => {
+    const world = makeWorld();
+    make(world, "old", ["lantern"], [failing("sculpt")]);
+    make(world, "newer", ["lantern"], [made("sculpt")]);
+    make(
+      world,
+      "follow",
+      ["lantern"],
+      [made("sculpt"), stage("rig", { needs: ["sculpt"], params: { files: ["r.glb"] } })],
+    );
+    refusesOld(world, /all it has left to run was made by newer/);
+  });
+
+  test("a result that two later batches show is one result, so it holds back no second job", () => {
+    const world = makeWorld();
+    make(world, "old", ["lantern"], [failing("sculpt"), failing("hull")]);
+    make(world, "newer", ["lantern"], [made("sculpt")]);
+    make(world, "follow", ["lantern"], [made("sculpt"), stage("notes", { params: { files: ["n.txt"] } })]);
+    const had = started(world).length;
+    run(world, "old");
+    assert.ok(started(world).slice(had).join().includes("hull"), "nobody made the hull");
+  });
+
+  test("a later try of another job does not make the result of an untried one older", () => {
+    const world = makeWorld();
+    const stages = [
+      stage("trim", { gate: "owner", params: { files: ["t.glb"] } }),
+      made("sculpt", { needs: ["trim"] }),
+    ];
+    const lantern = { id: "lantern", kind: "prop", params: { trim: { files: ["t.glb"], fail_in_round: "old" } } };
+    make(world, "old", [{ id: "anvil", kind: "prop", params: {} }, lantern], stages);
+    make(world, "newer", ["anvil"], [stage("sculpt", { params: { files: ["d.glb"] } })]);
+    run(world, "old");
+    make(world, "newest", ["lantern"], [stage("trim", { params: { files: ["e.glb"] } }), made("sculpt")]);
+    approve(world, "anvil", "old", "trim");
+    const had = jobsOf(world);
+    refusesOld(world, /all it has left to run was made by/);
+    assert.equal(jobsOf(world), had);
+  });
+
+  test("no machine is rented for a refused job that was made since, although another job was tried after that", async (t) => {
+    const world = rentalWorld();
+    const provider = await startProvider(t);
+    const allow = (more = {}) =>
+      writeSettings(world, enabled(provider, { prices: { [RTX_4090]: PRICE_PER_HOUR }, ...more }));
+    allow({ agentCap: 0 });
+    const rented = rentedBatch("old", ["lantern"], {}, { round: "old" });
+    const old = {
+      ...rented,
+      workers: { ...rented.workers, fake: fakeWorker(world) },
+      stages: [failing("hull"), made("sculpt", { worker: "gpu", placement: "rented" })],
+    };
+    assert.equal(addBatch(world, old).code, 0);
+    run(world, "old");
+    make(world, "newer", ["lantern"], [made("sculpt")]);
+    run(world, "old");
+    allow();
+    make(world, "newest", ["lantern"], [made("hull")]);
+    refusesOld(world, /all it has left to run was made by/);
+    assert.equal(creations(await provider.state()).length, 0);
+  });
+
+  test("a batch that waited since before a later batch ran sees its result, whichever was queued first", () => {
+    const world = makeWorld();
+    queue(world, "newer", ["lantern"], [made("sculpt")]);
+    queue(world, "old", ["lantern"], [failing("sculpt")]);
+    assert.equal(cli(world, "stop", "--batch", "old", "--reason", "a person looks first").code, 0);
+    run(world, "newer");
+    assert.deepEqual(stepsReport(world.store).made_again.old, { redone_by: ["newer"] });
+  });
+});
