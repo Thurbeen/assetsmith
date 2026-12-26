@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { RunReport } from "../../src/runner/runner.ts";
@@ -80,6 +80,24 @@ test("a job resumed after a kill lands in a free round and leaves a round produc
     true,
   );
   assert.equal(cli(world, "verify").code, 0);
+});
+
+test("a job whose killed runner left no result is not made again after another batch made it in its round", async () => {
+  const world = makeWorld();
+  const held = releaseFile();
+  const waits = stage("concept", { params: { files: ["wide"], hold_until_file: held } });
+  addBatch(world, batch(world, "old", ["anvil"], [waits]));
+  await killDuringFirstJob(world, held);
+  await until(() => ended(world) === 1, "the worker to end");
+  for (const key of readdirSync(jobsDir(world))) rmSync(join(jobsDir(world), key, "result.json"));
+  addBatch(world, batch(world, "newer", ["anvil"], [stage("concept")]));
+  cli(world, "run", "--batch", "newer");
+  const before = started(world).length;
+
+  const refused = cli(world, "run", "--batch", "old");
+
+  assert.match(refused.stderr, /all it has left to run was made by newer/);
+  assert.equal(started(world).length, before);
 });
 
 test("a job file a worker rewrote is not trusted: nothing is written outside the asset's round", async () => {

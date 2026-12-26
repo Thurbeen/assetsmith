@@ -37,6 +37,7 @@ export type Known = {
   wasRefusedAMachine?: (batch: string, stage: string) => boolean;
   queuedAt?: (batch: string) => string | undefined;
   lastTryOf?: LastTryOf;
+  hasAResultToCollect?: (batch: string, asset: string, stage: string) => boolean;
 };
 type AssetRuns = { id: string; runs: Run[] };
 
@@ -261,7 +262,10 @@ export function judgeBatches({ assets }: { assets: AssetRuns[] }, store: string,
           run.batch === batch &&
           stagesOf(run).some(
             (step) =>
-              !isAccepted(run, step) && step.state !== "running" && lastTryOf(batch, id, step.stage)?.madeNothing,
+              !isAccepted(run, step) &&
+              step.state !== "running" &&
+              lastTryOf(batch, id, step.stage)?.madeNothing &&
+              !known.hasAResultToCollect?.(batch, id, step.stage),
           ),
       ),
     );

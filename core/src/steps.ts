@@ -40,7 +40,7 @@ import { whyNotToJudge } from "./files-as-made.ts";
 import { type AssetVersion, versionsOf } from "./versions.ts";
 import { own } from "./runner/files.ts";
 import { jobsToSendWith } from "./runner/runner.ts";
-import { jobsSentTogether } from "./runner/transport.ts";
+import { holdsAGoodResult, jobsSentTogether } from "./runner/transport.ts";
 import { PIPELINE } from "./runner/queue.ts";
 import { queueAsRun } from "./runner/stage-settings.ts";
 import { batchTitles } from "./runner/titles.ts";
@@ -49,7 +49,7 @@ import { runnerSeenSince, type WhatIsAlive, whyCutShort } from "./runner/cut-sho
 import type { RentalWait } from "./rental/schema.ts";
 import { readWaits } from "./rental/waiting.ts";
 import { type RentalInstance, type RentalsReport, rentalsReport } from "./rentals-report.ts";
-import { fileIn, notFoundIn } from "./bulk.ts";
+import { fileIn, jobsFolder, notFoundIn } from "./bulk.ts";
 import type { MadeSteps } from "./result-type.ts";
 import type { VersionStep } from "./versions.ts";
 import { readingManifestsOnce } from "./store.ts";
@@ -754,6 +754,9 @@ function readSteps(
   const waits = readWaits(store).filter((wait) => !over.has(wait.batch));
   const gateOf = gatesOf(entries.map(({ batch }) => ({ batch, plans: [] })));
   const released = releasedBatches(events);
+  const planAt = new Map(
+    [...allPlans.values()].flat().map((plan) => [JSON.stringify([plan.batch.name, plan.asset, plan.stage]), plan]),
+  );
   const tries = lastTries(events);
   const refusedAMachine = stepsRefusedAMachine(events);
   const queuedAt = new Map(entries.map(({ batch, added_at }) => [batch.name, added_at]));
@@ -776,11 +779,12 @@ function readSteps(
     wasRefusedAMachine: (batch, stage) => refusedAMachine.has(JSON.stringify([batch, stage])),
     queuedAt: (batch) => queuedAt.get(batch),
     lastTryOf: (...step) => tries.get(JSON.stringify(step)),
+    hasAResultToCollect: (...step) => {
+      const plan = planAt.get(JSON.stringify(step));
+      return plan?.kind === "runnable" && holdsAGoodResult(join(jobsFolder(store), plan.key));
+    },
   });
   const made_again = Object.fromEntries(found.successors);
-  const planAt = new Map(
-    [...allPlans.values()].flat().map((plan) => [JSON.stringify([plan.batch.name, plan.asset, plan.stage]), plan]),
-  );
   const maybe_made = maybeMadeOf(found, (...step) => planAt.get(JSON.stringify(step)));
   return { store, runner: true, live: false, assets: [...assets.values()], rentals, waits, made_again, maybe_made };
 }
